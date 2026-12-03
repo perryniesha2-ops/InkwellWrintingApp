@@ -26,7 +26,7 @@ export const EVENT_LIMITS = { timeLabel: 200, title: 300, description: 10_000, c
 export type DocBlock =
   | { kind: "table"; rows: string[][]; headerRow: boolean }
   | { kind: "heading"; level: number; text: string }
-  | { kind: "text"; text: string; listItem: boolean };
+  | { kind: "text"; text: string; listItem: boolean; bold?: boolean };
 
 const clean = (s: string) => s.replace(/[ \t\u00a0]+/g, " ").replace(/ *\n */g, "\n").trim();
 
@@ -70,7 +70,10 @@ export function docBlocks(html: string): DocBlock[] {
         walk(el);
       } else {
         const text = clean(el.textContent ?? "");
-        if (text) blocks.push({ kind: "text", text, listItem: false });
+        // All in bold: likely a caption or section title typed without a heading style.
+        const boldText = Array.from(el.querySelectorAll("strong, b")).map((b) => b.textContent ?? "").join("");
+        const bold = !!text && clean(boldText).length >= text.length;
+        if (text) blocks.push({ kind: "text", text, listItem: false, bold });
       }
     }
   };
@@ -82,19 +85,24 @@ export function docBlocks(html: string): DocBlock[] {
 
 type Role = "when" | "chapter" | "title" | "description" | "location" | "characters" | "type";
 
-const ROLES: [Role, RegExp][] = [
-  ["chapter", /^(chapters?|chs?|chapter s|chapter refs?|chapter reference|chapter numbers?|scenes?|chapter scene|chapters scenes)$/],
-  ["when", /^(when|dates?|times?|timing|time ?frame|time ?period|period|days?|story (time|date|day)|in ?story (time|date)|time ?label|timeline|week|month|year|season|story clock)$/],
-  ["title", /^(title|event title|event|events|name|beat|beats|headline|milestone|key event)$/],
-  ["description", /^(what happens|what happened|happens|description|details|summary|notes|synopsis|plot|plot points?|what|action|outcome|story beats?)$/],
-  ["location", /^(location|locations|place|places|setting|settings|where)$/],
-  ["characters", /^(characters?|characters involved|who|people|cast|pov|pov characters?)$/],
-  ["type", /^(type|kind|category|event type)$/],
+/**
+ * Words in a column heading that say what the column holds, tried in this
+ * order: "Story time" is when, "Ch." is chapters, "Events & continuity" is
+ * what happens, "Event type" is type, "Event date" is when.
+ */
+const ROLE_WORDS: [Role, RegExp][] = [
+  ["chapter", /\b(ch|chs|chap|chapters?)\b|^scenes?$/],
+  ["type", /\b(type|kind|category)\b/],
+  ["characters", /\b(characters?|who|people|cast|pov)\b/],
+  ["when", /\b(when|dates?|times?|timing|timeframe|period|days?|weeks?|months?|years?|seasons?|clock|timeline)\b/],
+  ["location", /\b(locations?|places?|settings?|where)\b/],
+  ["description", /\b(what|happens|happened|descriptions?|details?|summary|synopsis|plot|events|continuity|notes?|beats?|actions?|outcomes?|content)\b/],
+  ["title", /\b(title|event|headline|name|milestones?)\b/],
 ];
 
 const roleOf = (header: string): Role | null => {
   const h = header.toLowerCase().replace(/[^a-z ]+/g, " ").replace(/\s+/g, " ").trim();
-  return ROLES.find(([, re]) => re.test(h))?.[0] ?? null;
+  return h ? ROLE_WORDS.find(([, re]) => re.test(h))?.[0] ?? null : null;
 };
 
 const CHAPTER_NUMBERS = /^(ch(apters?|s)?\.?\s*)?\d{1,3}(\s*([-–—,&]|and|to)\s*\d{1,3})*\.?$/i;
@@ -102,26 +110,33 @@ const CHAPTER_NUMBERS = /^(ch(apters?|s)?\.?\s*)?\d{1,3}(\s*([-–—,&]|and|to)
 /** Column roles for a table, from its header row or (failing that) its contents. */
 function columnRoles(rows: string[][]): { roles: (Role | null)[]; header: boolean } | null {
   const first = rows[0] ?? [];
+  const width = Math.max(...rows.map((r) => r.length));
+  const column = (i: number) => rows.slice(1).map((r) => r[i] ?? "").filter(Boolean);
+  const avg = (i: number) => column(i).reduce((n, c) => n + c.length, 0) / Math.max(1, column(i).length);
+
   const fromHeader = first.map((cell) => (cell.length <= 40 ? roleOf(cell) : null));
   const matched = fromHeader.filter(Boolean);
   const usable = fromHeader.some((r) => r === "when" || r === "title" || r === "description");
   if (usable && (matched.length >= 2 || first.length <= 2)) {
-    // Keep the first column for each role.
+    // One column per role, except what happens: several ("Events", "Notes") are combined.
     const seen = new Set<Role>();
-    return { roles: fromHeader.map((r) => (r && !seen.has(r) ? (seen.add(r), r) : null)), header: true };
+    const roles = fromHeader.map((r) => (r && (r === "description" || !seen.has(r)) ? (seen.add(r), r) : null));
+    // No text column recognised ("Story time | Ch. | Happenings"): the wordiest other column.
+    if (!seen.has("description") && !seen.has("title")) {
+      const rest = roles.map((r, i) => (r ? -1 : i)).filter((i) => i >= 0 && column(i).length);
+      if (rest.length) roles[rest.reduce((a, b) => (avg(b) > avg(a) ? b : a))] = "description";
+    }
+    return { roles, header: true };
   }
   // No header: guess. The first column is when, a column of chapter numbers is
   // chapters, and the wordiest of the rest is what happens.
-  const width = Math.max(...rows.map((r) => r.length));
   if (width < 2 || width > 5 || rows.length < 2) return null;
   const roles: (Role | null)[] = Array(width).fill(null);
   roles[0] = "when";
-  const column = (i: number) => rows.map((r) => r[i] ?? "").filter(Boolean);
   for (let i = 1; i < width; i++) {
     const cells = column(i);
     if (cells.length && cells.filter((c) => CHAPTER_NUMBERS.test(c)).length >= cells.length * 0.7) roles[i] = "chapter";
   }
-  const avg = (i: number) => column(i).reduce((n, c) => n + c.length, 0) / Math.max(1, column(i).length);
   const rest = [...Array(width).keys()].filter((i) => !roles[i]);
   if (!rest.length) return null;
   roles[rest.reduce((a, b) => (avg(b) > avg(a) ? b : a))] = "description";
@@ -226,7 +241,13 @@ function makeEvent(
       description = (description.slice(0, m.index) + " " + description.slice(m.index + m[0].length)).trim();
     }
   }
-  const title = (parts.title ?? "").split("\n")[0].trim() || (description ? titleFrom(description) : "");
+  let given = (parts.title ?? "").trim();
+  // A long "title" with nothing else is really the description.
+  if (!description && (given.length > 100 || given.includes("\n") || firstSentence(given) !== given)) {
+    description = given;
+    given = "";
+  }
+  const title = given.split("\n")[0].trim() || (description ? titleFrom(description) : "");
   if (!title && !description) return null;
   const all = [when, title, description].join("\n");
   return {
@@ -243,9 +264,30 @@ function makeEvent(
   };
 }
 
+/** Headings like "Story timeline" name the document, not a point in it. */
+const DOC_HEADING = /^(the |story |book |novel )?(timeline|chronology|calendar)\b/i;
+
+/** Words that place a time on the calendar: a day, week, month or date (not "morning" or "4:00 a.m."). */
+const DAY_REF =
+  /\b(day|days|night \d+|week|weeks|month|months|year|years|monday|tuesday|wednesday|thursday|friday|saturday|sunday|january|february|march|april|june|july|august|september|october|november|december|jan|feb|mar|apr|jun|jul|aug|sep|sept|oct|nov|dec)\b|\b\d{1,2}[/.]\d{1,2}\b/i;
+
+/**
+ * The day a heading above a table names, for rows that only give a time:
+ * "Opening weekend | Day 2 — Saturday" gives "Day 2 — Saturday".
+ */
+function dayFrom(heading: string): string | null {
+  const parts = heading.split(/\s*[|:]\s*/).filter((p) => DAY_REF.test(p));
+  return parts.length ? parts[parts.length - 1] : null;
+}
+
 function fromTables(blocks: DocBlock[], names: StoryBibleNames): ImportedEvent[] {
   const events: ImportedEvent[] = [];
+  let day: string | null = null;
   for (const block of blocks) {
+    if (block.kind === "heading" || (block.kind === "text" && block.bold && block.text.length <= 100)) {
+      if (!DOC_HEADING.test(block.text)) day = dayFrom(block.text);
+      continue;
+    }
     if (block.kind !== "table" || block.rows.length < 2) continue;
     const layout = columnRoles(block.rows);
     if (!layout) continue;
@@ -256,8 +298,12 @@ function fromTables(blocks: DocBlock[], names: StoryBibleNames): ImportedEvent[]
       if (!filled.length || (width >= 3 && filled.length === 1 && !row[layout.roles.indexOf("description")]?.trim())) continue;
       const parts: Record<string, string> = {};
       layout.roles.forEach((role, i) => {
-        if (role && row[i]) parts[role] = row[i];
+        if (role && row[i]?.trim()) parts[role] = parts[role] ? `${parts[role]}\n${row[i]}` : row[i];
       });
+      // "~12:10 a.m." under "Day 2 — Saturday" -> "Day 2 — Saturday · ~12:10 a.m."
+      const when = parts.when?.split("\n")[0].trim();
+      if (day && when && !DAY_REF.test(when)) parts.when = `${day} · ${when}`;
+      else if (day && !when) parts.when = day;
       const event = makeEvent(parts, names);
       if (event) events.push(event);
     }
@@ -265,9 +311,9 @@ function fromTables(blocks: DocBlock[], names: StoryBibleNames): ImportedEvent[]
   return events;
 }
 
-/** Words that mark the start of a line as a point in time. */
+/** Words that mark a line or heading as a point in time ("Day 1", "Early October", "Spring 1994"). */
 const TIME_WORDS =
-  /\b(day|days|night|nights|week|weeks|month|months|year|years|morning|evening|afternoon|dawn|dusk|midnight|noon|hour|hours|monday|tuesday|wednesday|thursday|friday|saturday|sunday|january|february|march|april|may|june|july|august|september|october|november|december|jan|feb|mar|apr|jun|jul|aug|sep|sept|oct|nov|dec|spring|summer|autumn|fall|winter|christmas|thanksgiving|halloween|easter|new year|before|after|earlier|later|prologue|epilogue|chapter|ch|act|part|present|past|today|tomorrow|yesterday|then|now|age|childhood|\d{1,4}(st|nd|rd|th|s)?)\b/i;
+  /\b(day|days|night|nights|week|weeks|month|months|year|years|morning|evening|afternoon|dawn|dusk|midnight|noon|hour|hours|monday|tuesday|wednesday|thursday|friday|saturday|sunday|january|february|march|april|may|june|july|august|september|october|november|december|jan|feb|mar|apr|jun|jul|aug|sep|sept|oct|nov|dec|spring|summer|autumn|fall|winter|christmas|thanksgiving|halloween|easter|new year|prologue|epilogue|today|tomorrow|yesterday)\b|\b(chapter|ch|act|part)\.?\s*(\d+|[ivxlc]+\b|one|two|three|four|five|six|seven|eight|nine|ten)|\b\d{1,4}(st|nd|rd|th|s)?\b|\d{1,2}:\d{2}/i;
 
 // "Day 1 – …", "Night 0: …" or "Week 2—…" (not "11:45" or "Oct 3–5").
 const LINE = /^(.{2,60}?)(?::\s+|\s+[–—-]\s+|—)\s*(\S.{2,})$/;
@@ -285,14 +331,12 @@ function fromLines(blocks: DocBlock[], names: StoryBibleNames): ImportedEvent[] 
   return events.length >= 2 ? events : [];
 }
 
-/** Headings like "Story timeline" name the document, not a point in it. */
-const DOC_HEADING = /^(the |story |book |novel )?(timeline|chronology|calendar)\b/i;
-
 function fromHeadings(blocks: DocBlock[], names: StoryBibleNames): ImportedEvent[] {
   // Headings with text under them; the events are those at the commonest level.
   const sections: { heading: string; level: number; texts: string[] }[] = [];
   blocks.forEach((block, i) => {
-    if (block.kind !== "heading" || DOC_HEADING.test(block.text)) return;
+    // Only headings that name a time ("Early October", "Day 3"): others are notes, not events.
+    if (block.kind !== "heading" || DOC_HEADING.test(block.text) || !TIME_WORDS.test(block.text)) return;
     const texts: string[] = [];
     for (let j = i + 1; j < blocks.length; j++) {
       const next = blocks[j];
@@ -307,10 +351,7 @@ function fromHeadings(blocks: DocBlock[], names: StoryBibleNames): ImportedEvent
   const events = sections
     .filter((s) => s.level === level)
     .map((s) =>
-      makeEvent(
-        TIME_WORDS.test(s.heading) ? { when: s.heading, description: s.texts.join("\n") } : { title: s.heading, description: s.texts.join("\n") },
-        names,
-      ),
+      makeEvent({ when: s.heading, description: s.texts.join("\n") }, names),
     )
     .filter((e): e is ImportedEvent => e !== null);
   return events.length >= 2 ? events : [];
