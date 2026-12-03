@@ -22,11 +22,13 @@ import {
   X,
   Clock,
   NotebookPen,
+  Check,
 } from "lucide-react";
 import CharacterQuestionnaire, { type SaveStatus } from "@/components/bible/CharacterQuestionnaire";
 import { OutlineDocDetail, OutlineDocList, type OutlineNotice } from "@/components/bible/OutlineDocs";
 import { useOutlineDocs } from "@/hooks/useOutlineDocs";
 import { TimelineImportButton, TimelineImportPreview, type TimelineDraft } from "@/components/bible/TimelineImport";
+import TimelineSelectBar from "@/components/bible/TimelineSelectBar";
 import {
   normalizeAnswers, overallProgress, type QuestionnaireAnswers,
 } from "@/lib/characterQuestionnaire";
@@ -411,6 +413,10 @@ export function StoryBiblePage({ id }: StoryBiblePageProps) {
 const [activeEvent, setActiveEvent] = useState<TimelineEvent | null>(null);
   // Events read from an imported document, waiting for review.
   const [timelineDraft, setTimelineDraft] = useState<TimelineDraft | null>(null);
+  // Selecting events to delete several at once.
+  const [timelineSelecting, setTimelineSelecting] = useState(false);
+  const [selectedEventIds, setSelectedEventIds] = useState<Set<string>>(() => new Set());
+  const lastSelectedEvent = useRef<number | null>(null);
   // A chapter card, when one is open, takes the detail area.
   const activeOutline = activeSection ? null : outlineDocs.outlines.find((o) => o.id === activeOutlineId) ?? null;
 
@@ -787,6 +793,82 @@ const deleteTimelineEvent = async (eventId: string) => {
   setTimelineEvents((prev) => prev.filter((e) => e.id !== eventId));
   setActiveEvent(null);
 };
+
+  // Click an event while selecting: toggle it, or with shift, everything
+  // between it and the last one clicked.
+  const toggleEventSelection = (index: number, range: boolean) => {
+    const next = new Set(selectedEventIds);
+    const id = timelineEvents[index].id;
+    const from = lastSelectedEvent.current;
+    if (range && from !== null && from < timelineEvents.length) {
+      const select = !selectedEventIds.has(id);
+      for (let k = Math.min(from, index); k <= Math.max(from, index); k++) {
+        if (select) next.add(timelineEvents[k].id);
+        else next.delete(timelineEvents[k].id);
+      }
+    } else if (next.has(id)) next.delete(id);
+    else next.add(id);
+    lastSelectedEvent.current = index;
+    setSelectedEventIds(next);
+  };
+
+  const stopSelectingEvents = () => {
+    setTimelineSelecting(false);
+    setSelectedEventIds(new Set());
+    lastSelectedEvent.current = null;
+  };
+
+  /** Delete the selected events in one request. Throws an Error with a message to show. */
+  const deleteSelectedEvents = async () => {
+    if (!bible) return;
+    const ids = timelineEvents.filter((e) => selectedEventIds.has(e.id)).map((e) => e.id);
+    const res = await fetch(`/api/bible/${bible.id}/timeline`, {
+      method: "DELETE",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ids }),
+    }).catch(() => {
+      throw new Error("Couldn't reach the server. Check your connection and try again.");
+    });
+    const data = (await res.json().catch(() => ({}))) as { deleted?: string[]; error?: string };
+    if (!res.ok || !data.deleted) throw new Error(data.error ?? "Those events couldn't be deleted. Please try again.");
+    const gone = new Set(data.deleted);
+    // The server renumbers what's left; do the same here.
+    setTimelineEvents((prev) => prev.filter((e) => !gone.has(e.id)).map((e, i) => ({ ...e, orderIndex: i })));
+    if (activeEvent && gone.has(activeEvent.id)) setActiveEvent(null);
+    if (gone.size < ids.length) {
+      setSelectedEventIds(new Set(ids.filter((id) => !gone.has(id))));
+      throw new Error(`${ids.length - gone.size} of the events couldn't be deleted. You may not have permission to change them.`);
+    }
+    stopSelectingEvents();
+  };
+
+  // Swap the open event with its neighbour. Every event whose position
+  // changed is saved (both of the swapped pair, not just the one moved),
+  // so the order holds after a reload.
+  const moveTimelineEvent = (direction: -1 | 1) => {
+    if (!activeEvent) return;
+    const from = timelineEvents.findIndex((e) => e.id === activeEvent.id);
+    const to = from + direction;
+    if (from < 0 || to < 0 || to >= timelineEvents.length) return;
+    const reordered = [...timelineEvents];
+    [reordered[from], reordered[to]] = [reordered[to], reordered[from]];
+    const renumbered = reordered.map((e, i) => ({ ...e, orderIndex: i }));
+    const before = new Map(timelineEvents.map((e) => [e.id, e.orderIndex]));
+    setTimelineEvents(renumbered);
+    for (const e of renumbered) {
+      if (before.get(e.id) === e.orderIndex) continue;
+      if (e.id === activeEvent.id) {
+        // Also saves edits to the open event, as moving always has.
+        void saveTimelineEvent({ ...activeEvent, orderIndex: e.orderIndex });
+      } else {
+        void fetch(`/api/bible/${bible?.id}/timeline/${e.id}`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ orderIndex: e.orderIndex }),
+        });
+      }
+    }
+  };
 
 
   const TABS = [
@@ -1376,31 +1458,62 @@ const deleteTimelineEvent = async (eventId: string) => {
             {activeTab === "timeline" && (
               <TimelineImportButton
                 names={storyBibleNames}
-                onParsed={(draft) => { setActiveEvent(null); setTimelineDraft(draft); }}
+                onParsed={(draft) => { setActiveEvent(null); stopSelectingEvents(); setTimelineDraft(draft); }}
               />
             )}
 
+          {/* Select several to delete */}
+          {activeTab === "timeline" && timelineEvents.length > 0 && (
+            <TimelineSelectBar
+              total={timelineEvents.length}
+              selecting={timelineSelecting}
+              selectedCount={timelineEvents.filter((e) => selectedEventIds.has(e.id)).length}
+              onStart={() => setTimelineSelecting(true)}
+              onDone={stopSelectingEvents}
+              onSelectAll={(all) => setSelectedEventIds(all ? new Set(timelineEvents.map((e) => e.id)) : new Set())}
+              onDelete={deleteSelectedEvents}
+            />
+          )}
+
           {/* Timeline list */}
-{activeTab === "timeline" && timelineEvents.map((event) => (
+{activeTab === "timeline" && timelineEvents.map((event, i) => (
   <button
     key={event.id}
-    onClick={() => { setActiveEvent(event); setTimelineDraft(null); }}
+    onClick={(e) => {
+      if (timelineSelecting) {
+        toggleEventSelection(i, e.shiftKey);
+        return;
+      }
+      setActiveEvent(event);
+      setTimelineDraft(null);
+    }}
+    aria-pressed={timelineSelecting ? selectedEventIds.has(event.id) : undefined}
     style={{
       width: "100%", display: "flex", alignItems: "flex-start", gap: "10px",
       padding: "10px 16px",
-      background: activeEvent?.id === event.id ? "var(--gold-subtle)" : "transparent",
+      userSelect: timelineSelecting ? "none" : undefined,
+      background: activeEvent?.id === event.id || (timelineSelecting && selectedEventIds.has(event.id)) ? "var(--gold-subtle)" : "transparent",
       border: "none",
       borderLeft: activeEvent?.id === event.id ? "2px solid var(--gold-primary)" : "2px solid transparent",
       cursor: "pointer", transition: "all 0.15s", textAlign: "left",
     }}
     onMouseEnter={(e) => {
-      if (activeEvent?.id !== event.id)
+      if (activeEvent?.id !== event.id && !(timelineSelecting && selectedEventIds.has(event.id)))
         (e.currentTarget as HTMLElement).style.background = "var(--bg-elevated)";
     }}
     onMouseLeave={(e) => {
-      if (activeEvent?.id !== event.id)
+      if (activeEvent?.id !== event.id && !(timelineSelecting && selectedEventIds.has(event.id)))
         (e.currentTarget as HTMLElement).style.background = "transparent";
     }}>
+    {timelineSelecting && (
+      <span aria-hidden style={{
+        width: "14px", height: "14px", marginTop: "1px", flexShrink: 0, display: "flex", alignItems: "center", justifyContent: "center",
+        border: `1px solid ${selectedEventIds.has(event.id) ? "var(--gold-primary)" : "var(--border-color)"}`,
+        background: selectedEventIds.has(event.id) ? "var(--gold-primary)" : "var(--bg-primary)",
+      }}>
+        {selectedEventIds.has(event.id) && <Check style={{ width: "10px", height: "10px", color: "var(--bg-primary)" }} />}
+      </span>
+    )}
     {/* When, then what: labels like "Night 0, early October" are too long to sit beside the title. */}
     <div style={{ flex: 1, minWidth: 0 }}>
       {event.timeLabel && (
@@ -2411,27 +2524,13 @@ const deleteTimelineEvent = async (eventId: string) => {
     {/* Move earlier / later */}
     <div style={{ marginTop: "12px", display: "flex", gap: "6px" }}>
       <button
-        onClick={() => {
-          const idx = timelineEvents.findIndex((e) => e.id === activeEvent.id);
-          if (idx === 0) return;
-          const newEvents = [...timelineEvents];
-          [newEvents[idx - 1], newEvents[idx]] = [newEvents[idx], newEvents[idx - 1]];
-          setTimelineEvents(newEvents.map((e, i) => ({ ...e, orderIndex: i })));
-          void saveTimelineEvent({ ...activeEvent, orderIndex: idx - 1 });
-        }}
+        onClick={() => moveTimelineEvent(-1)}
         disabled={timelineEvents.findIndex((e) => e.id === activeEvent.id) === 0}
         style={{ flex: 1, padding: "7px", background: "var(--bg-elevated)", border: "1px solid var(--border-color)", color: "var(--text-muted)", cursor: "pointer", fontSize: "12px", fontFamily: "var(--font-inter)" }}>
         ↑ Move Earlier
       </button>
       <button
-        onClick={() => {
-          const idx = timelineEvents.findIndex((e) => e.id === activeEvent.id);
-          if (idx === timelineEvents.length - 1) return;
-          const newEvents = [...timelineEvents];
-          [newEvents[idx], newEvents[idx + 1]] = [newEvents[idx + 1], newEvents[idx]];
-          setTimelineEvents(newEvents.map((e, i) => ({ ...e, orderIndex: i })));
-          void saveTimelineEvent({ ...activeEvent, orderIndex: idx + 1 });
-        }}
+        onClick={() => moveTimelineEvent(1)}
         disabled={timelineEvents.findIndex((e) => e.id === activeEvent.id) === timelineEvents.length - 1}
         style={{ flex: 1, padding: "7px", background: "var(--bg-elevated)", border: "1px solid var(--border-color)", color: "var(--text-muted)", cursor: "pointer", fontSize: "12px", fontFamily: "var(--font-inter)" }}>
         ↓ Move Later
