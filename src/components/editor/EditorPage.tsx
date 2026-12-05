@@ -25,6 +25,7 @@ import {
   Share2,
   NotebookPen,
   MessageSquare,
+  Library,
 } from "lucide-react";
 import Link from "next/link";
 import dynamic from "next/dynamic";
@@ -50,7 +51,6 @@ import {
   type Chapter, type DropPosition,
 } from "@/lib/chapters";
 import { BookText } from "lucide-react";
-import { LayoutTemplate } from "lucide-react";
 
 
 const WritingEditor = dynamic(
@@ -81,6 +81,10 @@ const EditorSettings = dynamic(
 );
 const ThesaurusPanel = dynamic(
   () => import("@/components/editor/ThesaurusPanel"),
+  { ssr: false },
+);
+const VocabularyPanel = dynamic(
+  () => import("@/components/editor/VocabularyPanel"),
   { ssr: false },
 );
 const CoverUpload = dynamic(
@@ -120,10 +124,6 @@ const StoryElementPanel = dynamic(
   { ssr: false }
 );
 
-const StoryboardPanel = dynamic(
-  () => import("@/components/editor/StoryboardPanel"),
-  { ssr: false }
-);
 
 
 interface Document {
@@ -264,6 +264,7 @@ export function EditorPage({ id }: EditorPageProps) {
   const { prefs, updatePrefs, editorStyle } = useEditorPrefs();
 
   const [thesaurusOpen, setThesaurusOpen] = useState(false);
+  const [vocabularyOpen, setVocabularyOpen] = useState(false);
 
 
   const titleRef = useRef(title);
@@ -281,7 +282,6 @@ export function EditorPage({ id }: EditorPageProps) {
 
  const coverButtonRef = useRef<HTMLButtonElement>(null);
 const [coverButtonPos, setCoverButtonPos] = useState({ top: 0, right: 0 });
-const [storyboardOpen, setStoryboardOpen] = useState(false);
   const [elementsOpen, setElementsOpen] = useState(false);
   const [selectedElementId, setSelectedElementId] = useState<string | null>(null);
   const storyElements = useStoryElements(doc?.id);
@@ -535,7 +535,8 @@ useEffect(() => {
 
   const showComment = useCallback((commentId: string | null) => {
     setPlotCheckOpen(false); setGrammarOpen(false); setReadabilityOpen(false); setThesaurusOpen(false);
-    setStoryboardOpen(false); setElementsOpen(false); setRevisionsOpen(false); setNotesOpen(false);
+    setVocabularyOpen(false);
+    setElementsOpen(false); setRevisionsOpen(false); setNotesOpen(false);
     setOutlineOpen(false);
     setCommentsOpen(true);
     setActiveCommentId(commentId);
@@ -820,7 +821,7 @@ useEffect(() => {
       | "grammar"
       | "readability"
       | "thesaurus"
-      | "storyboard"
+      | "vocabulary"
       | "elements"
       | "history"
       | "notes"
@@ -831,7 +832,7 @@ useEffect(() => {
     setGrammarOpen(panel === "grammar" ? (o) => !o : false);
     setReadabilityOpen(panel === "readability" ? (o) => !o : false);
     setThesaurusOpen(panel === "thesaurus" ? (o) => !o : false);
-    setStoryboardOpen(panel === "storyboard" ? (o) => !o : false);
+    setVocabularyOpen(panel === "vocabulary" ? (o) => !o : false);
     setElementsOpen(panel === "elements" ? (o) => !o : false);
     setRevisionsOpen(panel === "history" ? (o) => !o : false);
     setNotesOpen(panel === "notes" ? (o) => !o : false);
@@ -913,7 +914,7 @@ useEffect(() => {
       readabilityOpen ||
       grammarOpen ||
       thesaurusOpen ||
-      storyboardOpen ||
+      vocabularyOpen ||
       elementsOpen ||
       revisionsOpen ||
       notesOpen ||
@@ -1441,8 +1442,10 @@ useEffect(() => {
               style={{
                 position: "fixed",
                 right: anyRightPanelOpen ? "332px" : "12px",
-                top: "50%",
-                transform: "translateY(-50%)",
+                // Centred below the 48px top bar. The -50% is framer-motion's y:
+                // it replaces a CSS transform with its own when it animates x.
+                top: "calc(50% + 24px)",
+                y: "-50%",
                 transition: "right 0.3s cubic-bezier(0.32, 0.72, 0, 1)",
                 background: "var(--bg-surface)",
                 border: "1px solid var(--border-color)",
@@ -1490,6 +1493,12 @@ useEffect(() => {
                 active={thesaurusOpen}
                 onClick={() => openRightPanel("thesaurus")}
               />
+              <ActionButton
+                icon={Library}
+                label="Vocabulary Guide"
+                active={vocabularyOpen}
+                onClick={() => openRightPanel("vocabulary")}
+              />
               <div
                 style={{
                   height: "1px",
@@ -1523,12 +1532,6 @@ useEffect(() => {
                   onClick={() => openRightPanel("history")}
                 />
               )}
-              <ActionButton
-                icon={LayoutTemplate}
-                label="Storyboard"
-                active={storyboardOpen}
-                onClick={() => openRightPanel("storyboard")}
-              />
             </motion.div>
           )}
         </AnimatePresence>
@@ -1641,13 +1644,6 @@ useEffect(() => {
     onClose={() => setElementsOpen(false)}
   />
 )}
-{doc && StoryboardPanel && (
-  <StoryboardPanel
-    documentId={doc.id}
-    isOpen={storyboardOpen}
-    onClose={() => setStoryboardOpen(false)}
-  />
-)}
       </div>
 
       {shareOpen && doc && (
@@ -1669,6 +1665,11 @@ useEffect(() => {
           onClose={() => setThesaurusOpen(false)}
         />
       )}
+      <VocabularyPanel
+        editor={editor}
+        isOpen={vocabularyOpen}
+        onClose={() => setVocabularyOpen(false)}
+      />
 
       {/* Focus mode exit */}
       <AnimatePresence>

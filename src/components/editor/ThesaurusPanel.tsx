@@ -11,7 +11,6 @@ import {
   RefreshCw,
 } from "lucide-react";
 import type { Editor } from "@tiptap/react";
-import { TextSelection } from "@tiptap/pm/state";
 import {
   fetchThesaurus,
   isEmpty,
@@ -20,37 +19,12 @@ import {
   splitPossessive,
   type ThesaurusResult,
 } from "@/lib/thesaurus";
+import { replaceTarget, selectionTarget } from "@/components/editor/wordTarget";
 
 interface ThesaurusPanelProps {
   editor: Editor | null;
   isOpen: boolean;
   onClose: () => void;
-}
-
-/** Stands in for images and other non-text nodes, one character each. */
-const OBJECT = String.fromCharCode(0xfffc);
-
-interface Target {
-  from: number;
-  to: number;
-  text: string;
-}
-
-/**
- * The selected word or short phrase (up to four words, within one paragraph),
- * without the spaces, quotes or punctuation around it that a double-click or
- * drag can pick up.
- */
-function selectionTarget(editor: Editor): Target | null {
-  const { from, to, empty, $from, $to } = editor.state.selection;
-  if (empty || !$from.sameParent($to) || !$from.parent.isTextblock) return null;
-  const raw = editor.state.doc.textBetween(from, to, "\n", OBJECT);
-  const lead = /^[^\p{L}\p{N}]*/u.exec(raw)![0].length;
-  if (lead === raw.length) return null;
-  const trail = /[^\p{L}\p{N}]*$/u.exec(raw)![0].length;
-  const text = raw.slice(lead, raw.length - trail);
-  if (text.includes(OBJECT) || text.split(/\s+/).length > 4) return null;
-  return { from: from + lead, to: to - trail, text };
 }
 
 function WordChip({
@@ -268,15 +242,9 @@ export default function ThesaurusPanel({
     }
     const insert =
       matchCase(target.text, word) + splitPossessive(target.text).suffix;
-    const { from, to } = target;
-    // insertText keeps marks that cover the whole word (italics, comments).
-    const tr = editor.state.tr.insertText(insert, from, to);
-    // Leave the new word selected so another choice can replace it in turn.
-    tr.setSelection(TextSelection.create(tr.doc, from, from + insert.length));
     handled.current = insert;
     setTargetText(insert);
-    editor.view.dispatch(tr);
-    editor.view.focus();
+    replaceTarget(editor, target, insert);
     flash(`✓ Replaced with “${insert}”`);
   };
 
