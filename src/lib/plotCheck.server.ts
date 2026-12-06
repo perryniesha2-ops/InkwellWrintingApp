@@ -30,7 +30,7 @@ interface Manuscript {
 
 const SKIP_FIELDS = new Set([
   "id", "bible_id", "user_id", "document_id", "chapter_id", "created_at", "updated_at",
-  "images", "image_url", "color", "order_index", "questionnaire",
+  "images", "image_url", "color", "order_index", "questionnaire", "document_html", "document_name",
 ]);
 
 const label = (key: string) =>
@@ -44,6 +44,9 @@ function describeRow(row: Row, titleKey: string): string {
     const text = Array.isArray(value) ? value.join(", ") : typeof value === "object" ? "" : String(value);
     if (text.trim()) lines.push(`${label(key)}: ${text.trim()}`);
   }
+  // A document uploaded to a world entry, as text.
+  const document = typeof row.document_html === "string" ? outlineText(row.document_html) : "";
+  if (document) lines.push(`Document:\n${document}`);
   const answers = normalizeAnswers(row.questionnaire).answers;
   const qa = QUESTIONNAIRE.flatMap((p) => p.items)
     .filter((q) => answers[q.id]?.trim())

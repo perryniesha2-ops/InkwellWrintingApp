@@ -16,6 +16,8 @@ export interface StoryElement {
   description: string;
   notes: string;
   history: string;
+  /** A world entry's uploaded document, as HTML (sanitized when shown); "" if none. */
+  document: string;
 }
 
 export type ElementPatch = Partial<
@@ -56,6 +58,7 @@ export interface WorldEntryRow {
   content: string | null;
   notes: string | null;
   history: string | null;
+  document_html?: string | null;
 }
 
 export function fromCharacter(row: CharacterRow): StoryElement {
@@ -69,6 +72,7 @@ export function fromCharacter(row: CharacterRow): StoryElement {
     description: row.description ?? "",
     notes: row.notes ?? "",
     history: row.backstory ?? "",
+    document: "",
   };
 }
 
@@ -83,6 +87,7 @@ export function fromWorldEntry(row: WorldEntryRow): StoryElement {
     description: row.content ?? "",
     notes: row.notes ?? "",
     history: row.history ?? "",
+    document: row.document_html ?? "",
   };
 }
 

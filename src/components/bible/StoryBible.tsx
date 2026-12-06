@@ -29,6 +29,8 @@ import { OutlineDocDetail, OutlineDocList, type OutlineNotice } from "@/componen
 import { useOutlineDocs } from "@/hooks/useOutlineDocs";
 import { TimelineImportButton, TimelineImportPreview, type TimelineDraft } from "@/components/bible/TimelineImport";
 import TimelineSelectBar from "@/components/bible/TimelineSelectBar";
+import { WorldImportButton, WorldImportPreview, type WorldDraft } from "@/components/bible/WorldImport";
+import WorldDocumentCard, { type WorldDocumentPatch } from "@/components/bible/WorldDocumentCard";
 import {
   normalizeAnswers, overallProgress, type QuestionnaireAnswers,
 } from "@/lib/characterQuestionnaire";
@@ -123,6 +125,9 @@ interface WorldEntry {
   firstIntroduced?: string | null;
   significance?: string | null;
   images?: string[] | null;
+  /** A document uploaded from Word, as HTML (sanitized whenever it's shown). */
+  documentHtml?: string | null;
+  documentName?: string | null;
 }
 
 interface BibleNote {
@@ -413,6 +418,7 @@ export function StoryBiblePage({ id }: StoryBiblePageProps) {
 const [activeEvent, setActiveEvent] = useState<TimelineEvent | null>(null);
   // Events read from an imported document, waiting for review.
   const [timelineDraft, setTimelineDraft] = useState<TimelineDraft | null>(null);
+  const [worldDraft, setWorldDraft] = useState<WorldDraft | null>(null);
   // Selecting events to delete several at once.
   const [timelineSelecting, setTimelineSelecting] = useState(false);
   const [selectedEventIds, setSelectedEventIds] = useState<Set<string>>(() => new Set());
@@ -600,15 +606,19 @@ const [activeEvent, setActiveEvent] = useState<TimelineEvent | null>(null);
     const entry = camelize<WorldEntry>(await res.json());
     setWorldEntries((prev) => [...prev, entry]);
     setActiveWorld(entry);
+    setWorldDraft(null);
   };
 
   const saveWorldEntry = async (entry: WorldEntry) => {
     setSaving(true);
     try {
+      // The document is saved on its own (see updateWorldDocument).
+      // eslint-disable-next-line @typescript-eslint/no-unused-vars
+      const { documentHtml, documentName, ...fields } = entry;
       const res = await fetch(`/api/bible/${bible?.id}/world/${entry.id}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(entry),
+        body: JSON.stringify(fields),
       });
       const updated = camelize<WorldEntry>(await res.json());
       setWorldEntries((prev) =>
@@ -618,6 +628,22 @@ const [activeEvent, setActiveEvent] = useState<TimelineEvent | null>(null);
     } finally {
       setSaving(false);
     }
+  };
+
+  // Attach, replace or remove a world entry's document. Only the document
+  // fields (and a filled-in one-line summary) change, so unsaved edits to the
+  // entry's other fields are kept. Throws an Error with a message to show.
+  const updateWorldDocument = async (entryId: string, patch: WorldDocumentPatch) => {
+    const res = await fetch(`/api/bible/${bible?.id}/world/${entryId}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(patch),
+    });
+    const data = (await res.json().catch(() => ({}))) as { error?: string };
+    if (!res.ok || data.error) throw new Error(data.error ?? "The document couldn't be saved. Please try again.");
+    const merge = (w: WorldEntry) => (w.id === entryId ? { ...w, ...patch } : w);
+    setWorldEntries((prev) => prev.map(merge));
+    setActiveWorld((prev) => (prev ? merge(prev) : prev));
   };
 
   const deleteWorldEntry = async (entryId: string) => {
@@ -1341,7 +1367,10 @@ const deleteTimelineEvent = async (eventId: string) => {
               worldEntries.map((entry) => (
                 <button
                   key={entry.id}
-                  onClick={() => setActiveWorld(entry)}
+                  onClick={() => {
+                    setActiveWorld(entry);
+                    setWorldDraft(null);
+                  }}
                   style={{
                     width: "100%",
                     display: "flex",
@@ -1454,6 +1483,10 @@ const deleteTimelineEvent = async (eventId: string) => {
                   </span>
                 </button>
               ))}
+            {/* World document upload */}
+            {activeTab === "world" && (
+              <WorldImportButton onParsed={(draft) => { setActiveWorld(null); setWorldDraft(draft); }} />
+            )}
             {/* Timeline import */}
             {activeTab === "timeline" && (
               <TimelineImportButton
@@ -2138,6 +2171,11 @@ const deleteTimelineEvent = async (eventId: string) => {
                 () => void saveWorldEntry(activeWorld),
                 () => void deleteWorldEntry(activeWorld.id),
               )}
+              <WorldDocumentCard
+                key={activeWorld.id}
+                entry={activeWorld}
+                onChange={(patch) => updateWorldDocument(activeWorld.id, patch)}
+              />
               <Section title="Details">
                 <div
                   style={{
@@ -2427,6 +2465,26 @@ const deleteTimelineEvent = async (eventId: string) => {
             </div>
           )}
           
+          {/* World document review */}
+          {activeTab === "world" && worldDraft && !activeWorld && bible && (
+            <WorldImportPreview
+              key={worldDraft.doc.fileName + worldDraft.doc.html.length}
+              draft={worldDraft}
+              bibleId={bible.id}
+              existing={worldEntries.map((w) => ({ id: w.id, title: w.title }))}
+              onCancel={() => setWorldDraft(null)}
+              onImported={(rows) => {
+                const saved = rows.map((r) => camelize<WorldEntry>(r));
+                setWorldEntries((prev) => [
+                  ...prev.map((w) => saved.find((x) => x.id === w.id) ?? w),
+                  ...saved.filter((x) => !prev.some((w) => w.id === x.id)),
+                ]);
+                setWorldDraft(null);
+                setActiveWorld(saved[0] ?? null);
+              }}
+            />
+          )}
+
           {/* Timeline import review */}
           {activeTab === "timeline" && timelineDraft && !activeEvent && bible && (
             <TimelineImportPreview
@@ -2657,7 +2715,7 @@ const deleteTimelineEvent = async (eventId: string) => {
             </div>
           )}
 
-          {activeTab === "world" && !activeWorld && (
+          {activeTab === "world" && !activeWorld && !worldDraft && (
             <div
               style={{
                 display: "flex",
@@ -2675,7 +2733,7 @@ const deleteTimelineEvent = async (eventId: string) => {
                 }}
               >
                 {worldEntries.length === 0
-                  ? "Add your first world entry."
+                  ? "Add your first world entry, or upload a Word document."
                   : "Select an entry to view details."}
               </p>
             </div>

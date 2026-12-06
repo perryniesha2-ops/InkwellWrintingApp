@@ -59,10 +59,36 @@ export interface ConvertedOutline {
   warnings: string[];
 }
 
+/** <w:tblHeader w:val="false"/>, and its spellings: a row that is *not* a header row. */
+const NOT_A_HEADER_ROW = /<w:tblHeader\b[^>]*\bw:val="(?:false|0|off)"[^>]*?(?:\/>|>\s*<\/w:tblHeader>)/g;
+
+/**
+ * Some programs (the docx library behind many generated Word files, for one)
+ * mark every ordinary table row as "not a header row". mammoth treats any such
+ * mark as a header row, so every row of the table would become a header. Take
+ * those marks out first; on any problem, use the file as it is.
+ */
+async function withoutFalseHeaderRows(buffer: ArrayBuffer): Promise<ArrayBuffer> {
+  try {
+    const { default: JSZip } = await import("jszip");
+    const zip = await JSZip.loadAsync(buffer);
+    const part = zip.file("word/document.xml");
+    if (!part) return buffer;
+    const xml = await part.async("string");
+    if (!xml.includes("w:tblHeader")) return buffer;
+    const fixed = xml.replace(NOT_A_HEADER_ROW, "");
+    if (fixed === xml) return buffer;
+    zip.file("word/document.xml", fixed);
+    return await zip.generateAsync({ type: "arraybuffer" });
+  } catch {
+    return buffer;
+  }
+}
+
 /**
  * A Word document as HTML, without images. A paragraph in Word's "Title"
- * style is taken out and returned as `title`. Browser only; throws an Error
- * with a message to show.
+ * style is taken out and returned as `title`; "Subtitle" paragraphs become
+ * italics. Browser only; throws an Error with a message to show.
  */
 export async function readDocxHtml(file: File): Promise<{ html: string; title: string; images: number }> {
   const name = file.name.toLowerCase();
@@ -75,9 +101,9 @@ export async function readDocxHtml(file: File): Promise<{ html: string; title: s
   const mammoth = await import("mammoth");
   let images = 0;
   const result = await mammoth.convertToHtml(
-    { arrayBuffer: await file.arrayBuffer() },
+    { arrayBuffer: await withoutFalseHeaderRows(await file.arrayBuffer()) },
     {
-      styleMap: ["p[style-name='Title'] => h1.doc-title:fresh"],
+      styleMap: ["p[style-name='Title'] => h1.doc-title:fresh", "p[style-name='Subtitle'] => p.doc-subtitle:fresh"],
       // Images aren't kept (yet); don't spend time encoding them.
       convertImage: mammoth.images.imgElement(async () => {
         images++;
@@ -92,6 +118,8 @@ export async function readDocxHtml(file: File): Promise<{ html: string; title: s
     title = outlineText(inner);
     return "";
   });
+  // Word's Subtitle style, shown as italics.
+  html = html.replace(/<p class="doc-subtitle">([\s\S]*?)<\/p>/gi, "<p><em>$1</em></p>");
   // Empty paragraphs Word uses for spacing.
   html = html.replace(/<p>(\s|&nbsp;|<br\s*\/?>)*<\/p>/gi, "");
   if (!outlineText(html)) throw new Error("That document looks empty.");

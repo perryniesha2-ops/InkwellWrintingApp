@@ -31,7 +31,16 @@ const { data: entry, error } = await supabase
   .select()
   .single();
 
-  if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+  if (error) {
+    // The document columns come from a migration that may not have been run yet.
+    const missingColumn = (error.code === "PGRST204" || error.code === "42703") && /document_/.test(error.message);
+    return NextResponse.json(
+      { error: missingColumn
+          ? "The database needs an update before documents can be added to world entries. Run the migration supabase/migrations/20261206000000_world_entry_documents.sql, then try again."
+          : error.message },
+      { status: 500 },
+    );
+  }
   return NextResponse.json(entry);
 }
 
