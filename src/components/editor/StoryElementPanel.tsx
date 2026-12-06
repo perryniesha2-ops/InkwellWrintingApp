@@ -7,7 +7,7 @@ import {
   ArrowLeft, BookMarked, ImagePlus, Loader2, Plus, Search, Trash2, Users, X,
 } from "lucide-react";
 import NewElementMenu from "@/components/editor/NewElementMenu";
-import WorldDocument from "@/components/bible/WorldDocument";
+import EntryDocument from "@/components/bible/EntryDocument";
 import { groupElements, type StoryElement } from "@/lib/storyElements";
 import type { StoryElementsApi } from "@/hooks/useStoryElements";
 
@@ -186,7 +186,7 @@ function ElementDetail({ el, api, documentId, onBack, readOnly }: {
         <details open style={{ border: "1px solid var(--border-color)", background: "var(--bg-primary)" }}>
           <summary style={{ ...label, margin: 0, padding: "8px 10px", cursor: "pointer" }}>Document</summary>
           <div style={{ padding: "4px 12px 12px" }}>
-            <WorldDocument html={el.document} compact />
+            <EntryDocument html={el.document} compact />
           </div>
         </details>
       )}

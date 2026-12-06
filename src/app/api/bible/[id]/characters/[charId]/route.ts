@@ -1,5 +1,6 @@
 import { createServerClient } from "@/lib/supabase/server";
 import { NextResponse } from "next/server";
+import { isMissingDocumentColumn, missingDocumentColumns } from "@/lib/bibleImport.server";
 
 type RouteParams = { params: Promise<{ id: string; charId: string }> };
 
@@ -33,7 +34,10 @@ const { data: char, error } = await supabase
   .select()
   .single();
 
-  if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+  if (error) {
+    // The document columns come from a migration that may not have been run yet.
+    return NextResponse.json({ error: isMissingDocumentColumn(error) ? missingDocumentColumns("character") : error.message }, { status: 500 });
+  }
   return NextResponse.json(char);
 }
 

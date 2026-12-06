@@ -29,8 +29,8 @@ import { OutlineDocDetail, OutlineDocList, type OutlineNotice } from "@/componen
 import { useOutlineDocs } from "@/hooks/useOutlineDocs";
 import { TimelineImportButton, TimelineImportPreview, type TimelineDraft } from "@/components/bible/TimelineImport";
 import TimelineSelectBar from "@/components/bible/TimelineSelectBar";
-import { WorldImportButton, WorldImportPreview, type WorldDraft } from "@/components/bible/WorldImport";
-import WorldDocumentCard, { type WorldDocumentPatch } from "@/components/bible/WorldDocumentCard";
+import { DocumentImportButton, DocumentImportPreview, type DocDraft } from "@/components/bible/DocumentImport";
+import EntryDocumentCard, { type EntryDocumentPatch } from "@/components/bible/EntryDocumentCard";
 import {
   normalizeAnswers, overallProgress, type QuestionnaireAnswers,
 } from "@/lib/characterQuestionnaire";
@@ -78,6 +78,8 @@ interface Character {
   notes?: string | null;
   color?: string | null;
   questionnaire?: QuestionnaireAnswers | null;
+  documentHtml?: string | null;
+  documentName?: string | null;
 }
 
 interface OutlineSection {
@@ -418,11 +420,19 @@ export function StoryBiblePage({ id }: StoryBiblePageProps) {
 const [activeEvent, setActiveEvent] = useState<TimelineEvent | null>(null);
   // Events read from an imported document, waiting for review.
   const [timelineDraft, setTimelineDraft] = useState<TimelineDraft | null>(null);
-  const [worldDraft, setWorldDraft] = useState<WorldDraft | null>(null);
+  // Entries read from an uploaded Word document, waiting for review.
+  const [worldDraft, setWorldDraft] = useState<DocDraft | null>(null);
+  const [characterDraft, setCharacterDraft] = useState<DocDraft | null>(null);
   // Selecting events to delete several at once.
   const [timelineSelecting, setTimelineSelecting] = useState(false);
   const [selectedEventIds, setSelectedEventIds] = useState<Set<string>>(() => new Set());
   const lastSelectedEvent = useRef<number | null>(null);
+  // Start at the top of whatever the detail panel shows next: another
+  // character or entry, or an upload's review (and what it added).
+  const detailPanel = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    detailPanel.current?.scrollTo({ top: 0 });
+  }, [activeTab, activeCharacter?.id, activeWorld?.id, characterDraft, worldDraft]);
   // A chapter card, when one is open, takes the detail area.
   const activeOutline = activeSection ? null : outlineDocs.outlines.find((o) => o.id === activeOutlineId) ?? null;
 
@@ -471,15 +481,19 @@ const [activeEvent, setActiveEvent] = useState<TimelineEvent | null>(null);
     const char = camelize<Character>(await res.json());
     setCharacters((prev) => [...prev, char]);
     setActiveCharacter(char);
+    setCharacterDraft(null);
   };
 
   const saveCharacter = async (char: Character) => {
     setSaving(true);
     try {
+      // The document is saved on its own (see updateCharacterDocument).
+      // eslint-disable-next-line @typescript-eslint/no-unused-vars
+      const { documentHtml, documentName, ...fields } = char;
       const res = await fetch(`/api/bible/${bible?.id}/characters/${char.id}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(char),
+        body: JSON.stringify(fields),
       });
       const updated = camelize<Character>(await res.json());
       setCharacters((prev) =>
@@ -498,6 +512,30 @@ const [activeEvent, setActiveEvent] = useState<TimelineEvent | null>(null);
     });
     setCharacters((prev) => prev.filter((c) => c.id !== charId));
     setActiveCharacter(null);
+  };
+
+  // Attach, replace or remove a character's or world entry's document. Only
+  // the document fields (and a filled-in summary: a character's role, an
+  // entry's one-line summary) change, so unsaved edits to its other fields
+  // are kept. Returns the saved fields; throws an Error with a message to show.
+  const saveEntryDocument = async (path: string, patch: EntryDocumentPatch, summaryField: "role" | "oneLine") => {
+    const { summary, ...doc } = patch;
+    const fields = { ...doc, ...(summary ? { [summaryField]: summary } : {}) };
+    const res = await fetch(`/api/bible/${bible?.id}/${path}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(fields),
+    });
+    const data = (await res.json().catch(() => ({}))) as { error?: string };
+    if (!res.ok || data.error) throw new Error(data.error ?? "The document couldn't be saved. Please try again.");
+    return fields;
+  };
+
+  const updateCharacterDocument = async (charId: string, patch: EntryDocumentPatch) => {
+    const fields = await saveEntryDocument(`characters/${charId}`, patch, "role");
+    const merge = (c: Character) => (c.id === charId ? { ...c, ...fields } : c);
+    setCharacters((prev) => prev.map(merge));
+    setActiveCharacter((prev) => (prev ? merge(prev) : prev));
   };
 
   // ── Character questionnaire (autosaves on its own) ──
@@ -630,18 +668,9 @@ const [activeEvent, setActiveEvent] = useState<TimelineEvent | null>(null);
     }
   };
 
-  // Attach, replace or remove a world entry's document. Only the document
-  // fields (and a filled-in one-line summary) change, so unsaved edits to the
-  // entry's other fields are kept. Throws an Error with a message to show.
-  const updateWorldDocument = async (entryId: string, patch: WorldDocumentPatch) => {
-    const res = await fetch(`/api/bible/${bible?.id}/world/${entryId}`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(patch),
-    });
-    const data = (await res.json().catch(() => ({}))) as { error?: string };
-    if (!res.ok || data.error) throw new Error(data.error ?? "The document couldn't be saved. Please try again.");
-    const merge = (w: WorldEntry) => (w.id === entryId ? { ...w, ...patch } : w);
+  const updateWorldDocument = async (entryId: string, patch: EntryDocumentPatch) => {
+    const fields = await saveEntryDocument(`world/${entryId}`, patch, "oneLine");
+    const merge = (w: WorldEntry) => (w.id === entryId ? { ...w, ...fields } : w);
     setWorldEntries((prev) => prev.map(merge));
     setActiveWorld((prev) => (prev ? merge(prev) : prev));
   };
@@ -1197,7 +1226,7 @@ const deleteTimelineEvent = async (eventId: string) => {
               characters.map((char) => (
                 <button
                   key={char.id}
-                  onClick={() => setActiveCharacter(char)}
+                  onClick={() => { setActiveCharacter(char); setCharacterDraft(null); }}
                   style={{
                     width: "100%",
                     display: "flex",
@@ -1274,6 +1303,9 @@ const deleteTimelineEvent = async (eventId: string) => {
                           fontFamily: "var(--font-inter)",
                           color: "var(--text-dim)",
                           margin: 0,
+                          overflow: "hidden",
+                          textOverflow: "ellipsis",
+                          whiteSpace: "nowrap",
                         }}
                       >
                         {char.role}
@@ -1282,6 +1314,10 @@ const deleteTimelineEvent = async (eventId: string) => {
                   </div>
                 </button>
               ))}
+            {/* Character document upload */}
+            {activeTab === "characters" && (
+              <DocumentImportButton kind="character" onParsed={(draft) => { setActiveCharacter(null); setCharacterDraft(draft); }} />
+            )}
 
             {/* Uploaded outlines */}
             {activeTab === "outline" && (
@@ -1485,7 +1521,7 @@ const deleteTimelineEvent = async (eventId: string) => {
               ))}
             {/* World document upload */}
             {activeTab === "world" && (
-              <WorldImportButton onParsed={(draft) => { setActiveWorld(null); setWorldDraft(draft); }} />
+              <DocumentImportButton kind="world" onParsed={(draft) => { setActiveWorld(null); setWorldDraft(draft); }} />
             )}
             {/* Timeline import */}
             {activeTab === "timeline" && (
@@ -1570,6 +1606,7 @@ const deleteTimelineEvent = async (eventId: string) => {
 
         {/* Detail panel */}
         <div
+          ref={detailPanel}
           style={{
             flex: 1,
             overflowY: "auto",
@@ -1585,6 +1622,13 @@ const deleteTimelineEvent = async (eventId: string) => {
                 () => void saveCharacter(activeCharacter),
                 () => void deleteCharacter(activeCharacter.id),
               )}
+              <EntryDocumentCard
+                key={activeCharacter.id}
+                entry={{ name: activeCharacter.name, summary: activeCharacter.role, documentHtml: activeCharacter.documentHtml, documentName: activeCharacter.documentName }}
+                subtitle={activeCharacter.role}
+                hint="Show a Word document (a character profile, a species sheet) for this character, tables and all"
+                onChange={(patch) => updateCharacterDocument(activeCharacter.id, patch)}
+              />
               <Section title="Identity">
                 <div
                   style={{
@@ -2171,9 +2215,11 @@ const deleteTimelineEvent = async (eventId: string) => {
                 () => void saveWorldEntry(activeWorld),
                 () => void deleteWorldEntry(activeWorld.id),
               )}
-              <WorldDocumentCard
+              <EntryDocumentCard
                 key={activeWorld.id}
-                entry={activeWorld}
+                entry={{ name: activeWorld.title, summary: activeWorld.oneLine, documentHtml: activeWorld.documentHtml, documentName: activeWorld.documentName }}
+                subtitle={activeWorld.oneLine}
+                hint="Show a Word document (a profile, a set of rules, a place) in this entry, tables and all"
                 onChange={(patch) => updateWorldDocument(activeWorld.id, patch)}
               />
               <Section title="Details">
@@ -2465,13 +2511,33 @@ const deleteTimelineEvent = async (eventId: string) => {
             </div>
           )}
           
+          {/* Character document review */}
+          {activeTab === "characters" && characterDraft && !activeCharacter && bible && (
+            <DocumentImportPreview
+              key={characterDraft.doc.fileName + characterDraft.doc.html.length}
+              draft={characterDraft}
+              bibleId={bible.id}
+              existing={characters.map((c) => ({ id: c.id, name: c.name }))}
+              onCancel={() => setCharacterDraft(null)}
+              onImported={(rows) => {
+                const saved = rows.map((r) => camelize<Character>(r));
+                setCharacters((prev) => [
+                  ...prev.map((c) => saved.find((x) => x.id === c.id) ?? c),
+                  ...saved.filter((x) => !prev.some((c) => c.id === x.id)),
+                ]);
+                setCharacterDraft(null);
+                setActiveCharacter(saved[0] ?? null);
+              }}
+            />
+          )}
+
           {/* World document review */}
           {activeTab === "world" && worldDraft && !activeWorld && bible && (
-            <WorldImportPreview
+            <DocumentImportPreview
               key={worldDraft.doc.fileName + worldDraft.doc.html.length}
               draft={worldDraft}
               bibleId={bible.id}
-              existing={worldEntries.map((w) => ({ id: w.id, title: w.title }))}
+              existing={worldEntries.map((w) => ({ id: w.id, name: w.title }))}
               onCancel={() => setWorldDraft(null)}
               onImported={(rows) => {
                 const saved = rows.map((r) => camelize<WorldEntry>(r));
@@ -2621,7 +2687,7 @@ const deleteTimelineEvent = async (eventId: string) => {
 )}
 
           {/* Empty states */}
-          {activeTab === "characters" && !activeCharacter && (
+          {activeTab === "characters" && !activeCharacter && !characterDraft && (
             <div
               style={{
                 display: "flex",
@@ -2664,7 +2730,7 @@ const deleteTimelineEvent = async (eventId: string) => {
                 }}
               >
                 {characters.length === 0
-                  ? "Add your first character to start building your Story Bible."
+                  ? "Add your first character, or upload a Word document (a profile or a cast list) to start building your Story Bible."
                   : "Choose a character from the list to view details."}
               </p>
               {characters.length === 0 && (

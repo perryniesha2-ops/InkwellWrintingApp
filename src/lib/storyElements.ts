@@ -47,6 +47,7 @@ export interface CharacterRow {
   description: string | null;
   notes: string | null;
   backstory: string | null;
+  document_html?: string | null;
 }
 
 export interface WorldEntryRow {
@@ -72,7 +73,7 @@ export function fromCharacter(row: CharacterRow): StoryElement {
     description: row.description ?? "",
     notes: row.notes ?? "",
     history: row.backstory ?? "",
-    document: "",
+    document: row.document_html ?? "",
   };
 }
 

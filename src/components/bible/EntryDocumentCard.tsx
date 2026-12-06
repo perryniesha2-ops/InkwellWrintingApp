@@ -2,13 +2,14 @@
 
 import { useState } from "react";
 import { FileText, FileUp, Loader2, RefreshCw, Trash2 } from "lucide-react";
-import WorldDocument from "@/components/bible/WorldDocument";
-import { readDocumentFor, useDocxPicker } from "@/components/bible/WorldImport";
+import EntryDocument from "@/components/bible/EntryDocument";
+import { readDocumentFor, useDocxPicker } from "@/components/bible/DocumentImport";
 
-export interface WorldDocumentPatch {
+export interface EntryDocumentPatch {
   documentHtml: string | null;
   documentName: string | null;
-  oneLine?: string;
+  /** Set when the entry's summary (a world entry's one-line summary, a character's role) was empty. */
+  summary?: string;
 }
 
 const smallButton: React.CSSProperties = {
@@ -18,13 +19,17 @@ const smallButton: React.CSSProperties = {
 };
 
 /**
- * A world entry's uploaded document, with Replace and Remove; or, for an
- * entry without one, a button to attach a Word document.
+ * A world entry's or character's uploaded document, with Replace and Remove;
+ * or, for one without a document, a button to attach a Word document.
  */
-export default function WorldDocumentCard({ entry, onChange, readOnly = false }: {
-  entry: { title: string; oneLine?: string | null; documentHtml?: string | null; documentName?: string | null };
+export default function EntryDocumentCard({ entry, subtitle, hint, onChange, readOnly = false }: {
+  entry: { name: string; summary?: string | null; documentHtml?: string | null; documentName?: string | null };
+  /** A line shown in italics above the document. */
+  subtitle?: string | null;
+  /** The attach button's tooltip. */
+  hint: string;
   /** Save the document fields. Throws an Error with a message to show. */
-  onChange: (patch: WorldDocumentPatch) => Promise<void>;
+  onChange: (patch: EntryDocumentPatch) => Promise<void>;
   readOnly?: boolean;
 }) {
   const [busy, setBusy] = useState(false);
@@ -46,12 +51,12 @@ export default function WorldDocumentCard({ entry, onChange, readOnly = false }:
 
   const picker = useDocxPicker((file) =>
     void run(async () => {
-      const { section, fileName } = await readDocumentFor(file, entry.title);
+      const { section, fileName } = await readDocumentFor(file, entry.name);
       await onChange({
         documentHtml: section.html,
         documentName: fileName,
-        // Fill an empty one-line summary from the document's subtitle line.
-        ...(!entry.oneLine?.trim() && section.subtitle ? { oneLine: section.subtitle } : {}),
+        // Fill an empty summary from the document's subtitle line (or index row).
+        ...(!entry.summary?.trim() && section.summary ? { summary: section.summary } : {}),
       });
     }),
   );
@@ -68,7 +73,7 @@ export default function WorldDocumentCard({ entry, onChange, readOnly = false }:
         <button
           onClick={picker.open}
           disabled={busy}
-          title="Show a Word document (a profile, a set of rules, a place) in this entry, tables and all"
+          title={hint}
           style={{ ...smallButton, width: "100%", justifyContent: "center", padding: "8px", border: "1px dashed var(--gold-border)", color: "var(--gold-primary)", fontSize: "12px" }}>
           {busy ? <Loader2 className="animate-spin" style={{ width: "13px", height: "13px" }} /> : <FileUp style={{ width: "13px", height: "13px" }} />}
           {busy ? "Reading…" : "Attach a Word document (.docx)"}
@@ -105,7 +110,7 @@ export default function WorldDocumentCard({ entry, onChange, readOnly = false }:
               {busy ? <Loader2 className="animate-spin" style={{ width: "11px", height: "11px" }} /> : <RefreshCw style={{ width: "11px", height: "11px" }} />}
               Replace
             </button>
-            <button onClick={() => { setError(null); setConfirmRemove(true); }} disabled={busy} title="Remove the document from this entry" aria-label="Remove document" style={smallButton}>
+            <button onClick={() => { setError(null); setConfirmRemove(true); }} disabled={busy} title="Remove the document" aria-label="Remove document" style={smallButton}>
               <Trash2 style={{ width: "11px", height: "11px" }} />
             </button>
           </>
@@ -113,7 +118,7 @@ export default function WorldDocumentCard({ entry, onChange, readOnly = false }:
       </div>
       <div style={{ padding: "18px 20px 8px" }}>
         {errorLine && <div style={{ marginBottom: "10px" }}>{errorLine}</div>}
-        <WorldDocument html={entry.documentHtml} subtitle={entry.oneLine} />
+        <EntryDocument html={entry.documentHtml} subtitle={subtitle} />
       </div>
     </div>
   );
