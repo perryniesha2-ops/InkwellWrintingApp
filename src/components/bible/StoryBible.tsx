@@ -26,6 +26,8 @@ import {
 } from "lucide-react";
 import CharacterQuestionnaire, { type SaveStatus } from "@/components/bible/CharacterQuestionnaire";
 import { OutlineDocDetail, OutlineDocList, type OutlineNotice } from "@/components/bible/OutlineDocs";
+import OutlineBoard, { groupByAct, placeLabel, type LinkTarget, type OutlineSection, type RecordDraft } from "@/components/bible/OutlineBoard";
+import { statusOf, type LinkKind } from "@/lib/outlineRecords";
 import { useOutlineDocs } from "@/hooks/useOutlineDocs";
 import { TimelineImportButton, TimelineImportPreview, type TimelineDraft } from "@/components/bible/TimelineImport";
 import TimelineSelectBar from "@/components/bible/TimelineSelectBar";
@@ -80,32 +82,6 @@ interface Character {
   questionnaire?: QuestionnaireAnswers | null;
   documentHtml?: string | null;
   documentName?: string | null;
-}
-
-interface OutlineSection {
-  id: string;
-  title: string;
-  type?: string | null;
-  orderIndex?: number | null;
-  content?: string | null;
-  povCharacter?: string | null;
-  timeline?: string | null;
-  location?: string | null;
-  openingHook?: string | null;
-  closingBeat?: string | null;
-  keyEvents?: string | null;
-  purpose?: string | null;
-  conflict?: string | null;
-  stakes?: string | null;
-  secretsRevealed?: string | null;
-  emotionalStart?: string | null;
-  emotionalEnd?: string | null;
-  readerFeels?: string | null;
-  pacing?: string | null;
-  themes?: string | null;
-  foreshadowing?: string | null;
-  callbacks?: string | null;
-  craftNotes?: string | null;
 }
 
 interface WorldEntry {
@@ -405,9 +381,8 @@ export function StoryBiblePage({ id }: StoryBiblePageProps) {
   const outlineDocs = useOutlineDocs(id);
   const [activeOutlineId, setActiveOutlineId] = useState<string | null>(null);
   const [outlineNotice, setOutlineNotice] = useState<OutlineNotice>(null);
-  const [activeSection, setActiveSection] = useState<OutlineSection | null>(
-    null,
-  );
+  // The outline record open in its dialog: an id, "new", or null.
+  const [openRecordId, setOpenRecordId] = useState<string | null>(null);
 
   const [worldEntries, setWorldEntries] = useState<WorldEntry[]>([]);
   const [activeWorld, setActiveWorld] = useState<WorldEntry | null>(null);
@@ -433,8 +408,8 @@ const [activeEvent, setActiveEvent] = useState<TimelineEvent | null>(null);
   useEffect(() => {
     detailPanel.current?.scrollTo({ top: 0 });
   }, [activeTab, activeCharacter?.id, activeWorld?.id, characterDraft, worldDraft]);
-  // A chapter card, when one is open, takes the detail area.
-  const activeOutline = activeSection ? null : outlineDocs.outlines.find((o) => o.id === activeOutlineId) ?? null;
+  // An uploaded outline, when one is open, takes the detail area from the outline board.
+  const activeOutline = outlineDocs.outlines.find((o) => o.id === activeOutlineId) ?? null;
 
 
   // Load everything
@@ -589,47 +564,24 @@ const [activeEvent, setActiveEvent] = useState<TimelineEvent | null>(null);
 
   // ── Outline ─────────────────────────────────────────
 
-  const addSection = async () => {
-    if (!bible) return;
-    const res = await fetch(`/api/bible/${bible.id}/outline`, {
-      method: "POST",
+  // Add (no id) or update an outline record. Throws an Error with a message to show.
+  const saveRecord = async (draft: RecordDraft) => {
+    const { id: recordId, ...fields } = draft;
+    const res = await fetch(recordId ? `/api/bible/${bible?.id}/outline/${recordId}` : `/api/bible/${bible?.id}/outline`, {
+      method: recordId ? "PATCH" : "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        title: "New Chapter",
-        type: "chapter",
-        orderIndex: outlineSections.length,
-      }),
+      body: JSON.stringify(fields),
     });
-    const section = camelize<OutlineSection>(await res.json());
-    setOutlineSections((prev) => [...prev, section]);
-    setActiveSection(section);
-    setActiveOutlineId(null);
+    const data = (await res.json().catch(() => ({}))) as { error?: string };
+    if (!res.ok || data.error) throw new Error(data.error ?? "The record couldn't be saved. Please try again.");
+    const saved = camelize<OutlineSection>(data);
+    setOutlineSections((prev) => (recordId ? prev.map((s) => (s.id === recordId ? saved : s)) : [...prev, saved]));
   };
 
- const saveSection = async (section: OutlineSection) => {
-    console.log("bible?.id:", bible?.id);
-  console.log("section.id:", section.id);
-  console.log("URL:", `/api/bible/${bible?.id}/outline/${section.id}`);
-  setSaving(true);
-  try {
-    const res = await fetch(`/api/bible/${bible?.id}/outline/${section.id}`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(section),
-    });
-    const updated = camelize<OutlineSection>(await res.json());
-    setOutlineSections((prev) => prev.map((s) => s.id === section.id ? updated : s));
-    setActiveSection(updated);
-  } finally { setSaving(false); }
-};
-
-  const deleteSection = async (sectionId: string) => {
-    if (!confirm("Delete this chapter?")) return;
-    await fetch(`/api/bible/${bible?.id}/outline/${sectionId}`, {
-      method: "DELETE",
-    });
-    setOutlineSections((prev) => prev.filter((s) => s.id !== sectionId));
-    setActiveSection(null);
+  const deleteRecord = async (recordId: string) => {
+    const res = await fetch(`/api/bible/${bible?.id}/outline/${recordId}`, { method: "DELETE" });
+    if (!res.ok) throw new Error("The record couldn't be deleted. Please try again.");
+    setOutlineSections((prev) => prev.filter((s) => s.id !== recordId));
   };
 
   // ── World ────────────────────────────────────────────
@@ -944,6 +896,39 @@ const deleteTimelineEvent = async (eventId: string) => {
     { id: "notes", label: "Notes", icon: FileText, count: notes.length },
   ] as const;
 
+  // ── Outline record links ─────────────────────────────
+
+  // Story Bible records an outline record can link to.
+  const capital = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+  const outlineLinks: LinkTarget[] = [
+    ...characters.map((c) => ({ kind: "character" as const, id: c.id, name: c.name || "Unnamed character", label: "Character" })),
+    ...worldEntries.map((w) => ({ kind: "world" as const, id: w.id, name: w.title || "Untitled entry", label: capital(w.category?.trim() || "World") })),
+    ...timelineEvents.map((e) => ({ kind: "timeline" as const, id: e.id, name: e.title || "Untitled event", label: "Timeline" })),
+    ...notes.map((n) => ({ kind: "note" as const, id: n.id, name: n.title || "Untitled note", label: "Note" })),
+  ];
+
+  // Show a linked record in its own tab.
+  const openLinked = (kind: LinkKind, linkedId: string) => {
+    setOpenRecordId(null);
+    if (kind === "character") {
+      setActiveCharacter(characters.find((c) => c.id === linkedId) ?? null);
+      setCharacterDraft(null);
+      setActiveTab("characters");
+    } else if (kind === "world") {
+      setActiveWorld(worldEntries.find((w) => w.id === linkedId) ?? null);
+      setWorldDraft(null);
+      setActiveTab("world");
+    } else if (kind === "timeline") {
+      stopSelectingEvents();
+      setTimelineDraft(null);
+      setActiveEvent(timelineEvents.find((e) => e.id === linkedId) ?? null);
+      setActiveTab("timeline");
+    } else {
+      setActiveNote(notes.find((n) => n.id === linkedId) ?? null);
+      setActiveTab("notes");
+    }
+  };
+
   const detailPadding = {
     maxWidth: "720px",
     margin: "0 auto",
@@ -1171,14 +1156,14 @@ const deleteTimelineEvent = async (eventId: string) => {
             {(() => {
               const addFns: Record<string, () => void> = {
                 characters: () => void addCharacter(),
-                outline: () => void addSection(),
+                outline: () => { setActiveOutlineId(null); setOpenRecordId("new"); },
                 world: () => void addWorldEntry(),
                 timeline:   () => void addTimelineEvent(),
                 notes: () => void addNote(),
               };
               const addLabels: Record<string, string> = {
                 characters: "Add Character",
-                outline: "Add Chapter",
+                outline: "Add Record",
                 world: "Add Entry",
                 timeline:   "Add Event",
                 notes: "Add Note",
@@ -1325,78 +1310,63 @@ const deleteTimelineEvent = async (eventId: string) => {
                 api={outlineDocs}
                 chapterCount={outlineSections.length}
                 activeId={activeOutline?.id ?? null}
-                onOpen={(outlineId) => { setActiveSection(null); setActiveOutlineId(outlineId); }}
+                onOpen={(outlineId) => { setOpenRecordId(null); setActiveOutlineId(outlineId); }}
                 onUploaded={(outline, warnings) => {
                   setOutlineNotice(warnings.length ? { id: outline.id, warnings } : null);
-                  setActiveSection(null);
+                  setOpenRecordId(null);
                   setActiveOutlineId(outline.id);
                 }}
               />
             )}
 
-            {/* Outline list */}
-            {activeTab === "outline" &&
-              outlineSections.map((section, i) => (
+            {/* Outline records, by act */}
+            {activeTab === "outline" && outlineSections.length > 0 && (
+              <div style={{ paddingBottom: "8px" }}>
                 <button
-                  key={section.id}
-                  onClick={() => { setActiveSection(section); setActiveOutlineId(null); }}
+                  onClick={() => { setActiveOutlineId(null); setOpenRecordId(null); }}
                   style={{
-                    width: "100%",
-                    display: "flex",
-                    alignItems: "center",
-                    gap: "10px",
-                    padding: "10px 16px",
-                    background:
-                      activeSection?.id === section.id
-                        ? "var(--gold-subtle)"
-                        : "transparent",
-                    border: "none",
-                    borderLeft:
-                      activeSection?.id === section.id
-                        ? "2px solid var(--gold-primary)"
-                        : "2px solid transparent",
-                    cursor: "pointer",
-                    transition: "all 0.15s",
-                    textAlign: "left",
-                  }}
-                  onMouseEnter={(e) => {
-                    if (activeSection?.id !== section.id)
-                      (e.currentTarget as HTMLElement).style.background =
-                        "var(--bg-elevated)";
-                  }}
-                  onMouseLeave={(e) => {
-                    if (activeSection?.id !== section.id)
-                      (e.currentTarget as HTMLElement).style.background =
-                        "transparent";
-                  }}
-                >
-                  <span
-                    style={{
-                      fontSize: "10px",
-                      fontFamily: "var(--font-inter)",
-                      fontWeight: 600,
-                      color: "var(--text-dim)",
-                      flexShrink: 0,
-                      width: "20px",
-                    }}
-                  >
-                    {i + 1}
-                  </span>
-                  <span
-                    style={{
-                      fontSize: "12px",
-                      fontFamily: "var(--font-inter)",
-                      fontWeight: 500,
-                      color: "var(--text-primary)",
-                      overflow: "hidden",
-                      textOverflow: "ellipsis",
-                      whiteSpace: "nowrap",
-                    }}
-                  >
-                    {section.title}
-                  </span>
+                    width: "100%", display: "flex", alignItems: "center", gap: "8px", padding: "9px 16px", textAlign: "left", cursor: "pointer",
+                    background: activeOutline ? "transparent" : "var(--gold-subtle)", border: "none",
+                    borderLeft: `2px solid ${activeOutline ? "transparent" : "var(--gold-primary)"}`,
+                    fontSize: "12px", fontFamily: "var(--font-inter)", fontWeight: 600, color: "var(--text-primary)",
+                  }}>
+                  <span style={{ flex: 1 }}>All records</span>
+                  <span style={{ fontSize: "10px", fontWeight: 500, color: "var(--text-dim)" }}>{outlineSections.length}</span>
                 </button>
-              ))}
+                {groupByAct(outlineSections).map((g) => (
+                  <div key={g.act ?? "none"}>
+                    <div style={{ margin: "10px 16px 2px", fontSize: "10px", fontFamily: "var(--font-inter)", fontWeight: 600, letterSpacing: "0.08em", textTransform: "uppercase", color: "var(--text-dim)" }}>
+                      {g.label}
+                    </div>
+                    {g.records.map((r) => {
+                      const retired = statusOf(r.status) === "retired";
+                      const place = placeLabel(r);
+                      return (
+                        <button
+                          key={r.id}
+                          onClick={() => { setActiveOutlineId(null); setOpenRecordId(r.id); }}
+                          title={retired ? "Retired" : undefined}
+                          style={{
+                            width: "100%", display: "block", padding: "6px 16px 6px 18px", textAlign: "left", cursor: "pointer",
+                            background: openRecordId === r.id ? "var(--gold-subtle)" : "transparent", border: "none",
+                            opacity: retired ? 0.5 : 1,
+                          }}
+                          onMouseEnter={(e) => { if (openRecordId !== r.id) e.currentTarget.style.background = "var(--bg-elevated)"; }}
+                          onMouseLeave={(e) => { if (openRecordId !== r.id) e.currentTarget.style.background = "transparent"; }}
+                        >
+                          <span style={{ display: "block", fontSize: "12px", fontFamily: "var(--font-inter)", fontWeight: 500, color: "var(--text-primary)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", textDecoration: retired ? "line-through" : "none" }}>
+                            {r.title || "Untitled record"}
+                          </span>
+                          {place && (
+                            <span style={{ display: "block", fontSize: "10px", fontFamily: "var(--font-inter)", color: "var(--text-dim)" }}>{place}</span>
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                ))}
+              </div>
+            )}
 
             {/* World list */}
             {activeTab === "world" &&
@@ -2024,187 +1994,22 @@ const deleteTimelineEvent = async (eventId: string) => {
             />
           )}
 
-          {/* Outline detail */}
-          {activeTab === "outline" && activeSection && (
-            <div style={detailPadding}>
-              {detailHeader(
-                activeSection.title || "Untitled Chapter",
-                () => void saveSection(activeSection),
-                () => void deleteSection(activeSection.id),
-              )}
-              <Section title="Basics">
-                <div
-                  style={{
-                    display: "grid",
-                    gridTemplateColumns: "1fr 1fr",
-                    gap: "12px",
-                  }}
-                >
-                  <Field
-                    label="Title"
-                    value={activeSection.title}
-                    onChange={(v) =>
-                      setActiveSection({ ...activeSection, title: v })
-                    }
-                  />
-                  <Field
-                    label="Type"
-                    value={activeSection.type ?? ""}
-                    onChange={(v) =>
-                      setActiveSection({ ...activeSection, type: v })
-                    }
-                    placeholder="chapter, scene, prologue..."
-                  />
-                  <Field
-                    label="POV Character"
-                    value={activeSection.povCharacter ?? ""}
-                    onChange={(v) =>
-                      setActiveSection({ ...activeSection, povCharacter: v })
-                    }
-                  />
-                  <Field
-                    label="Timeline"
-                    value={activeSection.timeline ?? ""}
-                    onChange={(v) =>
-                      setActiveSection({ ...activeSection, timeline: v })
-                    }
-                  />
-                  <Field
-                    label="Location"
-                    value={activeSection.location ?? ""}
-                    onChange={(v) =>
-                      setActiveSection({ ...activeSection, location: v })
-                    }
-                  />
-                </div>
-                <Field
-                  label="Summary"
-                  value={activeSection.content ?? ""}
-                  onChange={(v) =>
-                    setActiveSection({ ...activeSection, content: v })
-                  }
-                  multiline
-                />
-              </Section>
-              <Section title="Plot">
-                <Field
-                  label="Opening Hook"
-                  value={activeSection.openingHook ?? ""}
-                  onChange={(v) =>
-                    setActiveSection({ ...activeSection, openingHook: v })
-                  }
-                  multiline
-                />
-                <Field
-                  label="Key Events"
-                  value={activeSection.keyEvents ?? ""}
-                  onChange={(v) =>
-                    setActiveSection({ ...activeSection, keyEvents: v })
-                  }
-                  multiline
-                />
-                <Field
-                  label="Conflict"
-                  value={activeSection.conflict ?? ""}
-                  onChange={(v) =>
-                    setActiveSection({ ...activeSection, conflict: v })
-                  }
-                  multiline
-                />
-                <Field
-                  label="Stakes"
-                  value={activeSection.stakes ?? ""}
-                  onChange={(v) =>
-                    setActiveSection({ ...activeSection, stakes: v })
-                  }
-                  multiline
-                />
-                <Field
-                  label="Secrets Revealed"
-                  value={activeSection.secretsRevealed ?? ""}
-                  onChange={(v) =>
-                    setActiveSection({ ...activeSection, secretsRevealed: v })
-                  }
-                  multiline
-                />
-                <Field
-                  label="Closing Beat"
-                  value={activeSection.closingBeat ?? ""}
-                  onChange={(v) =>
-                    setActiveSection({ ...activeSection, closingBeat: v })
-                  }
-                  multiline
-                />
-              </Section>
-              <Section title="Emotion">
-                <Field
-                  label="Character Emotional State (Start)"
-                  value={activeSection.emotionalStart ?? ""}
-                  onChange={(v) =>
-                    setActiveSection({ ...activeSection, emotionalStart: v })
-                  }
-                  multiline
-                />
-                <Field
-                  label="Character Emotional State (End)"
-                  value={activeSection.emotionalEnd ?? ""}
-                  onChange={(v) =>
-                    setActiveSection({ ...activeSection, emotionalEnd: v })
-                  }
-                  multiline
-                />
-                <Field
-                  label="What the Reader Should Feel"
-                  value={activeSection.readerFeels ?? ""}
-                  onChange={(v) =>
-                    setActiveSection({ ...activeSection, readerFeels: v })
-                  }
-                  multiline
-                />
-                <Field
-                  label="Pacing"
-                  value={activeSection.pacing ?? ""}
-                  onChange={(v) =>
-                    setActiveSection({ ...activeSection, pacing: v })
-                  }
-                  placeholder="slow burn, fast-paced..."
-                />
-              </Section>
-              <Section title="Craft">
-                <Field
-                  label="Themes"
-                  value={activeSection.themes ?? ""}
-                  onChange={(v) =>
-                    setActiveSection({ ...activeSection, themes: v })
-                  }
-                  multiline
-                />
-                <Field
-                  label="Foreshadowing"
-                  value={activeSection.foreshadowing ?? ""}
-                  onChange={(v) =>
-                    setActiveSection({ ...activeSection, foreshadowing: v })
-                  }
-                  multiline
-                />
-                <Field
-                  label="Callbacks"
-                  value={activeSection.callbacks ?? ""}
-                  onChange={(v) =>
-                    setActiveSection({ ...activeSection, callbacks: v })
-                  }
-                  multiline
-                />
-                <Field
-                  label="Craft Notes"
-                  value={activeSection.craftNotes ?? ""}
-                  onChange={(v) =>
-                    setActiveSection({ ...activeSection, craftNotes: v })
-                  }
-                  multiline
-                />
-              </Section>
-            </div>
+          {/* Outline records */}
+          {activeTab === "outline" && !activeOutline && (
+            <OutlineBoard
+              records={outlineSections}
+              factions={worldEntries
+                .filter((w) => (w.category ?? "").trim().toLowerCase() === "faction")
+                .map((w) => ({ id: w.id, name: w.title || "Untitled faction" }))
+                .sort((a, b) => a.name.localeCompare(b.name))}
+              links={outlineLinks}
+              characterNames={characters.map((c) => c.name).filter(Boolean)}
+              openId={openRecordId}
+              onOpen={setOpenRecordId}
+              onSave={saveRecord}
+              onDelete={deleteRecord}
+              onOpenLink={openLinked}
+            />
           )}
 
           {/* World detail */}
@@ -2754,30 +2559,6 @@ const deleteTimelineEvent = async (eventId: string) => {
                   Character
                 </button>
               )}
-            </div>
-          )}
-
-          {activeTab === "outline" && !activeSection && !activeOutline && (
-            <div
-              style={{
-                display: "flex",
-                alignItems: "center",
-                justifyContent: "center",
-                height: "100%",
-              }}
-            >
-              <p
-                style={{
-                  fontSize: "13px",
-                  fontFamily: "var(--font-inter)",
-                  color: "var(--text-muted)",
-                  fontStyle: "italic",
-                }}
-              >
-                {outlineSections.length === 0
-                  ? "Add your first chapter to start outlining, or upload an outline from Word."
-                  : "Select a chapter to view details."}
-              </p>
             </div>
           )}
 

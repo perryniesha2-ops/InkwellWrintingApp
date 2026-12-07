@@ -100,7 +100,7 @@ export function OutlineDocList({
       })}
       {api.outlines.length > 0 && chapterCount > 0 && (
         <div style={{ margin: "6px 16px 2px", fontSize: "10px", fontFamily: "var(--font-inter)", fontWeight: 600, letterSpacing: "0.08em", textTransform: "uppercase", color: "var(--text-dim)" }}>
-          Chapters
+          Outline records
         </div>
       )}
     </div>

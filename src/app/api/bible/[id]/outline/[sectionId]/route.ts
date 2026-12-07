@@ -1,5 +1,6 @@
 import { createServerClient } from "@/lib/supabase/server";
 import { NextResponse } from "next/server";
+import { outlineMigrationMessage } from "@/lib/outlineRecords";
 
 type RouteParams = { params: Promise<{ id: string; sectionId: string }> };
 
@@ -36,7 +37,7 @@ export async function PATCH(req: Request, { params }: RouteParams) {
 
   if (error) {
     console.error("Outline PATCH error:", error);
-    return NextResponse.json({ error: error.message }, { status: 500 });
+    return NextResponse.json({ error: outlineMigrationMessage(error) ?? error.message }, { status: 500 });
   }
 
   return NextResponse.json(section);

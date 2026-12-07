@@ -9,6 +9,7 @@ import {
   type PlotEvidence, type PlotIssue, type PlotThread, type Severity,
 } from "@/lib/plotCheck";
 import { outlineText } from "@/lib/outlineDocs";
+import { actLabel } from "@/lib/outlineRecords";
 
 export const PLOT_CHECK_MODEL = "claude-opus-5-5";
 
@@ -55,6 +56,26 @@ function describeRow(row: Row, titleKey: string): string {
   return lines.join("\n");
 }
 
+/**
+ * Outline records as the plot check sees them: retired records left out, and
+ * the act, faction and linked record by name instead of by number or id.
+ */
+function outlineForCheck(rows: Row[] | null, linked: Record<string, Row[] | null>): Row[] {
+  const names = new Map<string, string>();
+  for (const [kind, list] of Object.entries(linked)) {
+    for (const r of list ?? []) names.set(`${kind}:${String(r.id)}`, String(r.name ?? r.title ?? ""));
+  }
+  return (rows ?? [])
+    .filter((r) => r.status !== "retired")
+    .map(({ act, status, faction_id, related_kind, related_id, ...r }) => ({
+      ...r,
+      act: typeof act === "number" ? actLabel(act) : null,
+      canon_status: status === "canon" ? "Canon" : status === "tentative" ? "Tentative (may change)" : null,
+      faction: faction_id ? names.get(`world:${String(faction_id)}`) || null : null,
+      related_record: related_kind && related_id ? names.get(`${String(related_kind)}:${String(related_id)}`) || null : null,
+    }));
+}
+
 export async function loadManuscript(supabase: SupabaseClient, documentId: string): Promise<Manuscript> {
   const [{ data: doc, error: docError }, { data: chapterRows, error: chError }, { data: bible }, { data: outlineDocs }] = await Promise.all([
     supabase.from("documents").select("title, genre").eq("id", documentId).single(),
@@ -77,18 +98,22 @@ export async function loadManuscript(supabase: SupabaseClient, documentId: strin
 
   const sections: string[] = [];
   if (bible) {
-    const [chars, world, outline, timeline] = await Promise.all([
+    const [chars, world, outline, timeline, notes] = await Promise.all([
       supabase.from("characters").select("*").eq("bible_id", bible.id),
       supabase.from("world_entries").select("*").eq("bible_id", bible.id),
       supabase.from("outline_sections").select("*").eq("bible_id", bible.id).order("order_index"),
       supabase.from("timeline_events").select("*").eq("bible_id", bible.id).order("order_index"),
+      supabase.from("bible_notes").select("id, title").eq("bible_id", bible.id),
     ]);
     const add = (heading: string, rows: Row[] | null, titleKey: string) => {
       if (rows?.length) sections.push(`# ${heading}\n\n${rows.map((r) => describeRow(r, titleKey)).join("\n\n")}`);
     };
     add("Characters", chars.data as Row[] | null, "name");
     add("World", world.data as Row[] | null, "title");
-    add("Outline", outline.data as Row[] | null, "title");
+    add("Outline", outlineForCheck(outline.data as Row[] | null, {
+      character: chars.data as Row[] | null, world: world.data as Row[] | null,
+      timeline: timeline.data as Row[] | null, note: notes.data as Row[] | null,
+    }), "title");
     add("Timeline", timeline.data as Row[] | null, "title");
   }
   // Outlines the author uploaded from Word, as written.
