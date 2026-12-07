@@ -6,8 +6,9 @@
 
 export type RecordStatus = "canon" | "tentative" | "retired";
 
+/** Canon statuses, for outline records and characters. "canon" is shown as Established. */
 export const STATUSES: { id: RecordStatus; label: string; hint: string }[] = [
-  { id: "canon", label: "Canon", hint: "Settled: this happens in the story" },
+  { id: "canon", label: "Established", hint: "Settled: this is part of the story" },
   { id: "tentative", label: "Tentative", hint: "Planned, but its details or placement may change" },
   { id: "retired", label: "Retired", hint: "No longer part of the story; hidden unless you show retired records" },
 ];
@@ -39,5 +40,26 @@ export function outlineMigrationMessage(error: { code?: string; message: string 
   const missing = (error.code === "PGRST204" || error.code === "42703") && NEW_COLUMNS.test(error.message);
   return missing
     ? "The database needs an update before outline records can be saved. Run the migration supabase/migrations/20261206020000_outline_records.sql, then try again."
+    : null;
+}
+
+/** Character columns a request can't set. */
+const CHARACTER_FIXED = new Set(["id", "bible_id", "user_id", "created_at", "updated_at"]);
+
+/** A character's settable fields (camelCase or snake_case in), as columns. */
+export function characterColumns(body: Record<string, unknown>): Record<string, unknown> {
+  const fields: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(body)) {
+    const column = key.replace(/[A-Z]/g, (letter) => `_${letter.toLowerCase()}`);
+    if (!CHARACTER_FIXED.has(column)) fields[column] = value;
+  }
+  return fields;
+}
+
+/** The message for a database that doesn't have the character record columns yet, or null for other errors. */
+export function characterMigrationMessage(error: { code?: string; message: string }): string | null {
+  const missing = (error.code === "PGRST204" || error.code === "42703") && /\b(status|faction_id|story_impact)\b/.test(error.message);
+  return missing
+    ? "The database needs an update before characters can have a faction, canon status or story impact. Run the migration supabase/migrations/20261206030000_character_records.sql, then try again."
     : null;
 }

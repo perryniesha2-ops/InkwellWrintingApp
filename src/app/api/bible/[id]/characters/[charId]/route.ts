@@ -1,6 +1,7 @@
 import { createServerClient } from "@/lib/supabase/server";
 import { NextResponse } from "next/server";
 import { isMissingDocumentColumn, missingDocumentColumns } from "@/lib/bibleImport.server";
+import { characterColumns, characterMigrationMessage } from "@/lib/outlineRecords";
 
 type RouteParams = { params: Promise<{ id: string; charId: string }> };
 
@@ -10,33 +11,19 @@ export async function PATCH(req: Request, { params }: RouteParams) {
   if (!user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
 
   const { charId } = await params;
-  const body = await req.json();
+  const body = (await req.json().catch(() => ({}))) as Record<string, unknown>;
 
-  // Replace the update block with:
-const {
-  id, bibleId, userId, createdAt,
-  bible_id, user_id, created_at,
-  ...rest
-} = body;
-
-const toSnake = (str: string) =>
-  str.replace(/[A-Z]/g, (letter) => `_${letter.toLowerCase()}`);
-
-const updateData: Record<string, unknown> = {};
-for (const [key, value] of Object.entries(rest)) {
-  updateData[toSnake(key)] = value;
-}
-
-const { data: char, error } = await supabase
-  .from("characters")
-  .update(updateData)
-  .eq("id", charId)
-  .select()
-  .single();
+  const { data: char, error } = await supabase
+    .from("characters")
+    .update(characterColumns(body))
+    .eq("id", charId)
+    .select()
+    .single();
 
   if (error) {
-    // The document columns come from a migration that may not have been run yet.
-    return NextResponse.json({ error: isMissingDocumentColumn(error) ? missingDocumentColumns("character") : error.message }, { status: 500 });
+    // Newer columns come from migrations that may not have been run yet.
+    const message = characterMigrationMessage(error) ?? (isMissingDocumentColumn(error) ? missingDocumentColumns("character") : error.message);
+    return NextResponse.json({ error: message }, { status: 500 });
   }
   return NextResponse.json(char);
 }

@@ -20,7 +20,6 @@ import {
   Users,
   PenLine,
   StickyNote,
-  LayoutList,
   History,
   Share2,
   NotebookPen,
@@ -36,7 +35,6 @@ import { useNotes } from "@/hooks/useNotes";
 import { useOutlineDocs } from "@/hooks/useOutlineDocs";
 import type { NoteKind } from "@/lib/notes";
 import type { NewElementType } from "@/lib/storyElements";
-import type { OutlineTemplate } from "@/lib/outlineTemplates";
 import GuidanceBanner from "@/components/editor/GuidanceBanner";
 import { importDocx } from "@/lib/importDocx";
 import { collabUser } from "@/lib/collab/identity";
@@ -95,10 +93,6 @@ const CoverUpload = dynamic(
 const Corkboard = dynamic(() => import("@/components/editor/Corkboard"), {
   ssr: false,
 });
-const TemplateGallery = dynamic(
-  () => import("@/components/editor/TemplateGallery"),
-  { ssr: false },
-);
 
 const ShareDialog = dynamic(() => import("@/components/editor/ShareDialog"), {
   ssr: false,
@@ -244,7 +238,6 @@ export function EditorPage({ id }: EditorPageProps) {
   const [activeChapterId, setActiveChapterId] = useState<string | null>(null);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [view, setView] = useState<"write" | "corkboard">("write");
-  const [templatesOpen, setTemplatesOpen] = useState(false);
   const [revisionsOpen, setRevisionsOpen] = useState(false);
   const [shareOpen, setShareOpen] = useState(false);
   // Bumped after an auto snapshot so the open history list refreshes.
@@ -771,12 +764,6 @@ useEffect(() => {
     return true;
   };
 
-  const applyTemplate = async (template: OutlineTemplate): Promise<boolean> => {
-    const ok = await appendChapters(template.beats);
-    if (ok) setView("corkboard");
-    return ok;
-  };
-
   const importIntoBook = async (file: File) => {
     try {
       const book = await importDocx(file);
@@ -1255,18 +1242,6 @@ useEffect(() => {
               </div>
             )}
 
-            {doc && canEditBook && (
-              <button
-                onClick={() => setTemplatesOpen(true)}
-                title="Outline templates"
-                style={{ display: "flex", alignItems: "center", gap: "6px", fontSize: "12px", fontFamily: "var(--font-inter)", color: "var(--text-muted)", background: "none", border: "none", cursor: "pointer", flexShrink: 0, padding: 0 }}
-                onMouseEnter={(e) => { (e.currentTarget as HTMLElement).style.color = "var(--text-primary)"; }}
-                onMouseLeave={(e) => { (e.currentTarget as HTMLElement).style.color = "var(--text-muted)"; }}>
-                <LayoutList style={{ width: "13px", height: "13px" }} />
-                <span>Templates</span>
-              </button>
-            )}
-
             {peers.length > 0 && (
               <div style={{ display: "flex", flexShrink: 0 }} aria-label="Also here">
                 {peers.slice(0, 4).map((p, i) => (
@@ -1396,7 +1371,6 @@ useEffect(() => {
               onSynopsisChange={(chapterId, synopsis) => patchChapter(chapterId, { synopsis })}
               onMove={handleMoveChapter}
               onAdd={(parentId) => void addChapter(parentId)}
-              onOpenTemplates={() => setTemplatesOpen(true)}
               canEditStructure={canEditBook}
             />
           )}
@@ -1648,14 +1622,6 @@ useEffect(() => {
 
       {shareOpen && doc && (
         <ShareDialog documentId={doc.id} chapters={chapters} onClose={() => setShareOpen(false)} />
-      )}
-
-      {templatesOpen && (
-        <TemplateGallery
-          onClose={() => setTemplatesOpen(false)}
-          onApply={applyTemplate}
-          bookIsEmpty={bookIsEmpty}
-        />
       )}
 
       {ThesaurusPanel && (

@@ -57,8 +57,9 @@ function describeRow(row: Row, titleKey: string): string {
 }
 
 /**
- * Outline records as the plot check sees them: retired records left out, and
- * the act, faction and linked record by name instead of by number or id.
+ * Outline records as the plot check sees them: retired records left out, the
+ * act, faction and linked record by name instead of by number or id, and
+ * without template beat guides (advice, not facts about the story).
  */
 function outlineForCheck(rows: Row[] | null, linked: Record<string, Row[] | null>): Row[] {
   const names = new Map<string, string>();
@@ -67,12 +68,28 @@ function outlineForCheck(rows: Row[] | null, linked: Record<string, Row[] | null
   }
   return (rows ?? [])
     .filter((r) => r.status !== "retired")
-    .map(({ act, status, faction_id, related_kind, related_id, ...r }) => ({
+    // eslint-disable-next-line @typescript-eslint/no-unused-vars
+    .map(({ act, status, faction_id, related_kind, related_id, purpose, ...r }) => ({
       ...r,
       act: typeof act === "number" ? actLabel(act) : null,
       canon_status: status === "canon" ? "Canon" : status === "tentative" ? "Tentative (may change)" : null,
       faction: faction_id ? names.get(`world:${String(faction_id)}`) || null : null,
       related_record: related_kind && related_id ? names.get(`${String(related_kind)}:${String(related_id)}`) || null : null,
+    }));
+}
+
+/**
+ * Characters as the plot check sees them: retired ones left out, the faction
+ * by name, and only a tentative status mentioned (established is the norm).
+ */
+function charactersForCheck(rows: Row[] | null, world: Row[] | null): Row[] {
+  const factions = new Map((world ?? []).map((w) => [String(w.id), String(w.title ?? "")]));
+  return (rows ?? [])
+    .filter((r) => r.status !== "retired")
+    .map(({ status, faction_id, ...r }) => ({
+      ...r,
+      canon_status: status === "tentative" ? "Tentative (may change)" : null,
+      faction: faction_id ? factions.get(String(faction_id)) || null : null,
     }));
 }
 
@@ -108,7 +125,7 @@ export async function loadManuscript(supabase: SupabaseClient, documentId: strin
     const add = (heading: string, rows: Row[] | null, titleKey: string) => {
       if (rows?.length) sections.push(`# ${heading}\n\n${rows.map((r) => describeRow(r, titleKey)).join("\n\n")}`);
     };
-    add("Characters", chars.data as Row[] | null, "name");
+    add("Characters", charactersForCheck(chars.data as Row[] | null, world.data as Row[] | null), "name");
     add("World", world.data as Row[] | null, "title");
     add("Outline", outlineForCheck(outline.data as Row[] | null, {
       character: chars.data as Row[] | null, world: world.data as Row[] | null,

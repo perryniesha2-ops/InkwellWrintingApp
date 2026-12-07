@@ -1,7 +1,9 @@
 /**
- * Outline templates. Applying one creates chapters (and, where a structure has
- * acts, scenes inside them) named after each beat, with guidance on what the
- * beat should do. Guidance is written as a short purpose + a question to answer.
+ * Outline templates. Applying one (from the Story Bible's Outline tab) adds
+ * an outline record for each beat, placed in its act, with guidance on what
+ * the beat should do; it can also add the beats to the manuscript as chapters
+ * (and, where a structure has acts, scenes inside them). Guidance is written
+ * as a short purpose + a question to answer.
  */
 export interface TemplateBeat {
   title: string;
@@ -17,6 +19,11 @@ export interface OutlineTemplate {
   /** When to pick this structure. */
   bestFor: string;
   beats: TemplateBeat[];
+  /**
+   * How many beats fall in each act (Act I, II, III), for a structure whose
+   * beats aren't grouped into acts already.
+   */
+  actSizes?: number[];
 }
 
 export const OUTLINE_TEMPLATES: OutlineTemplate[] = [
@@ -56,6 +63,7 @@ export const OUTLINE_TEMPLATES: OutlineTemplate[] = [
   },
   {
     id: "27-chapter",
+    actSizes: [9, 9, 9],
     name: "27 Chapter Method",
     summary: "Three acts × three blocks × three chapters, each block following setup → conflict → resolution.",
     bestFor: "Writers who want a chapter-by-chapter roadmap for a full-length novel.",
@@ -91,6 +99,7 @@ export const OUTLINE_TEMPLATES: OutlineTemplate[] = [
   },
   {
     id: "story-circle",
+    actSizes: [2, 4, 2],
     name: "Dan Harmon's Story Circle",
     summary: "Eight steps of a character going somewhere, getting something, and coming back changed.",
     bestFor: "Character-driven stories, episodic fiction, and short stories.",
@@ -107,6 +116,7 @@ export const OUTLINE_TEMPLATES: OutlineTemplate[] = [
   },
   {
     id: "save-the-cat",
+    actSizes: [5, 7, 3],
     name: "Save the Cat! Beat Sheet",
     summary: "Blake Snyder's 15 beats, adapted widely for novels.",
     bestFor: "Commercial fiction where pacing matters: thrillers, romance, YA.",
@@ -130,6 +140,7 @@ export const OUTLINE_TEMPLATES: OutlineTemplate[] = [
   },
   {
     id: "heros-journey",
+    actSizes: [5, 4, 3],
     name: "The Hero's Journey",
     summary: "Christopher Vogler's 12 stages, drawn from Joseph Campbell's monomyth.",
     bestFor: "Fantasy, adventure, sci-fi, and quest stories.",
@@ -150,6 +161,7 @@ export const OUTLINE_TEMPLATES: OutlineTemplate[] = [
   },
   {
     id: "seven-point",
+    actSizes: [2, 3, 2],
     name: "Seven-Point Story Structure",
     summary: "Dan Wells' structure: plan the ending first, then build symmetrically toward it.",
     bestFor: "Plot-heavy stories, mysteries, and series with complex arcs.",
@@ -170,4 +182,38 @@ export function countBeats(template: OutlineTemplate): { chapters: number; scene
     chapters: template.beats.length,
     scenes: template.beats.reduce((n, b) => n + (b.children?.length ?? 0), 0),
   };
+}
+
+/** An outline record made from a template beat. */
+export interface TemplateRecord {
+  title: string;
+  act: number;
+  chapterNumber: number | null;
+  guidance: string;
+}
+
+/**
+ * A template's beats as outline records, each in its act. A structure with
+ * acts as its top-level beats (Three Act) gives a record per beat within them;
+ * "Ch 4: Reaction" becomes "Reaction" in chapter 4.
+ */
+export function templateRecords(template: OutlineTemplate): TemplateRecord[] {
+  const record = (beat: TemplateBeat, act: number): TemplateRecord => {
+    const numbered = /^Ch(?:apter)?\.? (\d+):\s*(.+)$/i.exec(beat.title);
+    return {
+      title: numbered ? numbered[2] : beat.title,
+      act,
+      chapterNumber: numbered ? Number(numbered[1]) : null,
+      guidance: beat.guidance,
+    };
+  };
+  if (template.beats.some((b) => b.children?.length)) {
+    return template.beats.flatMap((b, i) => (b.children?.length ? b.children : [b]).map((c) => record(c, i + 1)));
+  }
+  const sizes = template.actSizes ?? [template.beats.length];
+  return template.beats.map((b, i) => {
+    let act = 1;
+    for (let end = sizes[0]; i >= end && act < sizes.length; end += sizes[act], act++);
+    return record(b, act);
+  });
 }

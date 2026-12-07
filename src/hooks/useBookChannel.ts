@@ -67,3 +67,20 @@ export function useBookChannel(
 
   return { peers, notify };
 }
+
+/**
+ * Tell anyone with the book open (the editor) that its chapter list changed,
+ * from a page that isn't on the book's channel, such as the Story Bible.
+ * Best effort: a failure only means an open editor refreshes later.
+ */
+export async function notifyBookTreeChanged(documentId: string): Promise<void> {
+  const supabase = createClient();
+  const channel = supabase.channel(`book:${documentId}`);
+  try {
+    await channel.httpSend("tree-changed", {});
+  } catch {
+    // Nobody is told; they'll see the chapters when they next load the book.
+  } finally {
+    void supabase.removeChannel(channel);
+  }
+}

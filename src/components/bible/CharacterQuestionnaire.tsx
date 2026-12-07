@@ -65,6 +65,14 @@ export default function CharacterQuestionnaire({
     return () => window.removeEventListener("keydown", onKey);
   }, [onClose]);
 
+  // Take focus on open (so keys go here, not to what opened it), and give it back on close.
+  const panel = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const opener = document.activeElement as HTMLElement | null;
+    panel.current?.focus();
+    return () => opener?.focus?.();
+  }, []);
+
   const setAnswer = (id: string, text: string) => {
     onChange({
       startedAt: value.startedAt ?? new Date().toISOString(),
@@ -109,8 +117,8 @@ export default function CharacterQuestionnaire({
   };
 
   return createPortal(
-    <div role="dialog" aria-modal="true" aria-label={QUESTIONNAIRE_TITLE}
-      style={{ position: "fixed", inset: 0, zIndex: 9000, background: "var(--bg-primary)", display: "flex", flexDirection: "column" }}>
+    <div ref={panel} tabIndex={-1} role="dialog" aria-modal="true" aria-label={QUESTIONNAIRE_TITLE}
+      style={{ position: "fixed", inset: 0, zIndex: 9000, background: "var(--bg-primary)", display: "flex", flexDirection: "column", outline: "none" }}>
       {/* Top bar */}
       <div style={{ display: "flex", alignItems: "center", gap: "12px", padding: "0 16px", minHeight: "52px", borderBottom: "1px solid var(--border-color)", background: "var(--bg-surface)", flexWrap: "wrap" }}>
         <NotebookPen style={{ width: "16px", height: "16px", color: "var(--gold-primary)", flexShrink: 0 }} />

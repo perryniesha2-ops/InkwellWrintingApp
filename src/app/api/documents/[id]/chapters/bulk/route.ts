@@ -15,7 +15,9 @@ interface NewChapter {
  * Append a batch of chapters (with optional subchapters) after the existing
  * ones — used when applying an outline template or importing a .docx. If `replaceChapterId` is an
  * empty chapter with no subchapters (a fresh book's blank "Chapter 1"), it is
- * removed so the template isn't preceded by an empty chapter.
+ * removed so the template isn't preceded by an empty chapter. `replaceEmptyBook`
+ * does the same for a book whose only chapter is empty, for callers that
+ * don't have the chapter list (the Story Bible).
  */
 export async function POST(req: Request, { params }: RouteParams) {
   const supabase = await createServerClient();
@@ -23,9 +25,10 @@ export async function POST(req: Request, { params }: RouteParams) {
   if (!user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
 
   const { id } = await params;
-  const { chapters, replaceChapterId } = (await req.json()) as {
+  const { chapters, replaceChapterId, replaceEmptyBook } = (await req.json()) as {
     chapters: NewChapter[];
     replaceChapterId?: string;
+    replaceEmptyBook?: boolean;
   };
   if (!Array.isArray(chapters) || chapters.length === 0) {
     return NextResponse.json({ error: "No chapters given" }, { status: 400 });
@@ -38,7 +41,8 @@ export async function POST(req: Request, { params }: RouteParams) {
   if (loadError) return NextResponse.json({ error: loadError.message }, { status: 500 });
 
   let removedId: string | null = null;
-  const replace = existing?.find((c) => c.id === replaceChapterId);
+  const replaceId = replaceChapterId ?? (replaceEmptyBook && existing?.length === 1 ? existing[0].id : undefined);
+  const replace = existing?.find((c) => c.id === replaceId);
   if (
     replace &&
     !replace.parent_id &&

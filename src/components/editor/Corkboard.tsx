@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { GripHorizontal, LayoutList, Lightbulb, PenLine, Plus } from "lucide-react";
+import { GripHorizontal, Lightbulb, PenLine, Plus } from "lucide-react";
 import {
   buildChapterTree, countWords, moveChapter,
   type Chapter, type DropPosition,
@@ -15,7 +15,6 @@ interface CorkboardProps {
   onSynopsisChange: (id: string, synopsis: string) => void;
   onMove: (dragId: string, targetId: string, position: DropPosition) => void;
   onAdd: (parentId: string | null) => void;
-  onOpenTemplates: () => void;
   /** False for collaborators limited to certain chapters: no add/move. */
   canEditStructure: boolean;
 }
@@ -109,7 +108,7 @@ function IndexCard({
 }
 
 export default function Corkboard({
-  chapters, activeChapterId, onOpen, onRename, onSynopsisChange, onMove, onAdd, onOpenTemplates, canEditStructure,
+  chapters, activeChapterId, onOpen, onRename, onSynopsisChange, onMove, onAdd, canEditStructure,
 }: CorkboardProps) {
   const [dragId, setDragId] = useState<string | null>(null);
   const [drop, setDrop] = useState<{ id: string; position: DropPosition } | null>(null);
@@ -161,11 +160,6 @@ export default function Corkboard({
         <p style={{ margin: 0, fontFamily: "var(--font-inter)", fontSize: "12px", color: "var(--text-dim)" }}>
           Drag cards by their handle to rearrange. Drop a scene on a chapter card to move it into that chapter.
         </p>
-        {canEditStructure && <button
-          onClick={onOpenTemplates}
-          style={{ display: "flex", alignItems: "center", gap: "6px", padding: "6px 12px", fontFamily: "var(--font-inter)", fontSize: "12px", color: "var(--text-primary)", background: "var(--bg-surface)", border: "1px solid var(--border-color)", cursor: "pointer" }}>
-          <LayoutList style={{ width: "13px", height: "13px", color: "var(--gold-primary)" }} /> Outline templates
-        </button>}
       </div>
 
       <div style={{ display: "flex", alignItems: "flex-start", gap: "20px", padding: "16px 24px 32px", minWidth: "min-content" }}>

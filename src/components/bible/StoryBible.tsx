@@ -21,68 +21,24 @@ import {
   ChevronUp,
   X,
   Clock,
-  NotebookPen,
   Check,
 } from "lucide-react";
 import CharacterQuestionnaire, { type SaveStatus } from "@/components/bible/CharacterQuestionnaire";
 import { OutlineDocDetail, OutlineDocList, type OutlineNotice } from "@/components/bible/OutlineDocs";
 import OutlineBoard, { groupByAct, placeLabel, type LinkTarget, type OutlineSection, type RecordDraft } from "@/components/bible/OutlineBoard";
 import { statusOf, type LinkKind } from "@/lib/outlineRecords";
+import TemplateGallery from "@/components/bible/TemplateGallery";
+import { templateRecords, type OutlineTemplate } from "@/lib/outlineTemplates";
+import { notifyBookTreeChanged } from "@/hooks/useBookChannel";
 import { useOutlineDocs } from "@/hooks/useOutlineDocs";
 import { TimelineImportButton, TimelineImportPreview, type TimelineDraft } from "@/components/bible/TimelineImport";
 import TimelineSelectBar from "@/components/bible/TimelineSelectBar";
 import { DocumentImportButton, DocumentImportPreview, type DocDraft } from "@/components/bible/DocumentImport";
 import EntryDocumentCard, { type EntryDocumentPatch } from "@/components/bible/EntryDocumentCard";
-import {
-  normalizeAnswers, overallProgress, type QuestionnaireAnswers,
-} from "@/lib/characterQuestionnaire";
+import CharacterBoard, { changedFields, characterStatus, type Character, type CharacterDraft } from "@/components/bible/CharacterBoard";
+import { normalizeAnswers, type QuestionnaireAnswers } from "@/lib/characterQuestionnaire";
 
 // ── Types ──────────────────────────────────────────────
-
-interface Character {
-  id: string;
-  name: string;
-  nickname?: string | null;
-  role?: string | null;
-  age?: string | null;
-  gender?: string | null;
-  occupation?: string | null;
-  heightBuild?: string | null;
-  hair?: string | null;
-  eyes?: string | null;
-  skinTone?: string | null;
-  distinguishingFeatures?: string | null;
-  style?: string | null;
-  firstImpression?: string | null;
-  traits?: string[] | null;
-  loveLanguage?: string | null;
-  greatestStrength?: string | null;
-  fatalFlaw?: string | null;
-  fears?: string | null;
-  secrets?: string | null;
-  underPressure?: string | null;
-  speechPatterns?: string | null;
-  backstory?: string | null;
-  familySituation?: string | null;
-  definingMoment?: string | null;
-  education?: string | null;
-  greatestRegret?: string | null;
-  externalGoal?: string | null;
-  internalNeed?: string | null;
-  relationshipToMc?: string | null;
-  characterArc?: string | null;
-  characterSecrets?: string | null;
-  attachmentStyle?: string | null;
-  howTheyLove?: string | null;
-  relationshipSabotage?: string | null;
-  partnerTraits?: string | null;
-  emotionalWound?: string | null;
-  notes?: string | null;
-  color?: string | null;
-  questionnaire?: QuestionnaireAnswers | null;
-  documentHtml?: string | null;
-  documentName?: string | null;
-}
 
 interface WorldEntry {
   id: string;
@@ -372,9 +328,8 @@ export function StoryBiblePage({ id }: StoryBiblePageProps) {
   >("characters");
 
   const [characters, setCharacters] = useState<Character[]>([]);
-  const [activeCharacter, setActiveCharacter] = useState<Character | null>(
-    null,
-  );
+  // The character open in its dialog: an id, "new", or null.
+  const [openCharacterId, setOpenCharacterId] = useState<string | null>(null);
 
   const [outlineSections, setOutlineSections] = useState<OutlineSection[]>([]);
   // Outlines uploaded from Word, listed above the chapter cards.
@@ -383,6 +338,7 @@ export function StoryBiblePage({ id }: StoryBiblePageProps) {
   const [outlineNotice, setOutlineNotice] = useState<OutlineNotice>(null);
   // The outline record open in its dialog: an id, "new", or null.
   const [openRecordId, setOpenRecordId] = useState<string | null>(null);
+  const [templatesOpen, setTemplatesOpen] = useState(false);
 
   const [worldEntries, setWorldEntries] = useState<WorldEntry[]>([]);
   const [activeWorld, setActiveWorld] = useState<WorldEntry | null>(null);
@@ -407,7 +363,7 @@ const [activeEvent, setActiveEvent] = useState<TimelineEvent | null>(null);
   const detailPanel = useRef<HTMLDivElement>(null);
   useEffect(() => {
     detailPanel.current?.scrollTo({ top: 0 });
-  }, [activeTab, activeCharacter?.id, activeWorld?.id, characterDraft, worldDraft]);
+  }, [activeTab, activeWorld?.id, characterDraft, worldDraft]);
   // An uploaded outline, when one is open, takes the detail area from the outline board.
   const activeOutline = outlineDocs.outlines.find((o) => o.id === activeOutlineId) ?? null;
 
@@ -446,47 +402,37 @@ const [activeEvent, setActiveEvent] = useState<TimelineEvent | null>(null);
 
   // ── Characters ──────────────────────────────────────
 
-  const addCharacter = async () => {
-    if (!bible) return;
-    const res = await fetch(`/api/bible/${bible.id}/characters`, {
-      method: "POST",
+  // Add (no id) or update a character. Only what changed is sent (for a new
+  // character, what's filled in), so the questionnaire and document, which
+  // save on their own, are never overwritten. Throws an Error with a message to show.
+  const saveCharacter = async (draft: CharacterDraft) => {
+    const { id: charId, ...fields } = draft;
+    const current = charId ? characters.find((c) => c.id === charId) : undefined;
+    const changed = changedFields(fields, current ?? {});
+    if (current && Object.keys(changed).length === 0) return;
+    // Established is the column's default.
+    if (!current && changed.status === "canon") delete changed.status;
+    const res = await fetch(charId ? `/api/bible/${bible?.id}/characters/${charId}` : `/api/bible/${bible?.id}/characters`, {
+      method: charId ? "PATCH" : "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ name: "New Character" }),
+      body: JSON.stringify(changed),
     });
-    const char = camelize<Character>(await res.json());
-    setCharacters((prev) => [...prev, char]);
-    setActiveCharacter(char);
-    setCharacterDraft(null);
-  };
-
-  const saveCharacter = async (char: Character) => {
-    setSaving(true);
-    try {
-      // The document is saved on its own (see updateCharacterDocument).
-      // eslint-disable-next-line @typescript-eslint/no-unused-vars
-      const { documentHtml, documentName, ...fields } = char;
-      const res = await fetch(`/api/bible/${bible?.id}/characters/${char.id}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(fields),
-      });
-      const updated = camelize<Character>(await res.json());
-      setCharacters((prev) =>
-        prev.map((c) => (c.id === char.id ? updated : c)),
-      );
-      setActiveCharacter(updated);
-    } finally {
-      setSaving(false);
-    }
+    const data = (await res.json().catch(() => ({}))) as { error?: string };
+    if (!res.ok || data.error) throw new Error(data.error ?? "The character couldn't be saved. Please try again.");
+    const saved = camelize<Character>(data);
+    setCharacters((prev) =>
+      charId
+        // Keep the questionnaire as it is here: it may have answers still waiting to save.
+        ? prev.map((c) => (c.id === charId ? { ...saved, questionnaire: c.questionnaire } : c))
+        : [...prev, saved],
+    );
   };
 
   const deleteCharacter = async (charId: string) => {
-    if (!confirm("Delete this character?")) return;
-    await fetch(`/api/bible/${bible?.id}/characters/${charId}`, {
-      method: "DELETE",
-    });
+    const res = await fetch(`/api/bible/${bible?.id}/characters/${charId}`, { method: "DELETE" });
+    const data = (await res.json().catch(() => ({}))) as { error?: string };
+    if (!res.ok || data.error) throw new Error(data.error ?? "The character couldn't be deleted. Please try again.");
     setCharacters((prev) => prev.filter((c) => c.id !== charId));
-    setActiveCharacter(null);
   };
 
   // Attach, replace or remove a character's or world entry's document. Only
@@ -508,14 +454,13 @@ const [activeEvent, setActiveEvent] = useState<TimelineEvent | null>(null);
 
   const updateCharacterDocument = async (charId: string, patch: EntryDocumentPatch) => {
     const fields = await saveEntryDocument(`characters/${charId}`, patch, "role");
-    const merge = (c: Character) => (c.id === charId ? { ...c, ...fields } : c);
-    setCharacters((prev) => prev.map(merge));
-    setActiveCharacter((prev) => (prev ? merge(prev) : prev));
+    setCharacters((prev) => prev.map((c) => (c.id === charId ? { ...c, ...fields } : c)));
   };
 
   // ── Character questionnaire (autosaves on its own) ──
 
-  const [questionnaireOpen, setQuestionnaireOpen] = useState(false);
+  // The character whose questionnaire is open.
+  const [questionnaireCharId, setQuestionnaireCharId] = useState<string | null>(null);
   const [questionnaireStatus, setQuestionnaireStatus] = useState<SaveStatus>("saved");
   const questionnairePending = useRef<{
     charId: string; answers: QuestionnaireAnswers; timer: ReturnType<typeof setTimeout>;
@@ -545,7 +490,6 @@ const [activeEvent, setActiveEvent] = useState<TimelineEvent | null>(null);
 
   const updateQuestionnaire = (charId: string, answers: QuestionnaireAnswers) => {
     setCharacters((prev) => prev.map((c) => (c.id === charId ? { ...c, questionnaire: answers } : c)));
-    setActiveCharacter((prev) => (prev?.id === charId ? { ...prev, questionnaire: answers } : prev));
     setQuestionnaireStatus("saving");
     const pending = questionnairePending.current;
     if (pending && pending.charId !== charId) void flushQuestionnaire();
@@ -559,7 +503,7 @@ const [activeEvent, setActiveEvent] = useState<TimelineEvent | null>(null);
 
   const closeQuestionnaire = () => {
     void flushQuestionnaire();
-    setQuestionnaireOpen(false);
+    setQuestionnaireCharId(null);
   };
 
   // ── Outline ─────────────────────────────────────────
@@ -576,6 +520,43 @@ const [activeEvent, setActiveEvent] = useState<TimelineEvent | null>(null);
     if (!res.ok || data.error) throw new Error(data.error ?? "The record couldn't be saved. Please try again.");
     const saved = camelize<OutlineSection>(data);
     setOutlineSections((prev) => (recordId ? prev.map((s) => (s.id === recordId ? saved : s)) : [...prev, saved]));
+  };
+
+  // An outline template's beats as records, each in its act, with its beat guide.
+  const addTemplateRecords = async (template: OutlineTemplate) => {
+    const start = outlineSections.reduce((n, r) => Math.max(n, (r.orderIndex ?? 0) + 1), 0);
+    const res = await fetch(`/api/bible/${bible?.id}/outline`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        records: templateRecords(template).map((r, i) => ({
+          title: r.title,
+          act: r.act,
+          chapterNumber: r.chapterNumber,
+          purpose: r.guidance,
+          status: "tentative",
+          type: "beat",
+          orderIndex: start + i,
+        })),
+      }),
+    });
+    const data = (await res.json().catch(() => ({}))) as { records?: unknown[]; error?: string };
+    if (!res.ok || !data.records) throw new Error(data.error ?? "The template couldn't be added. Please try again.");
+    const added = data.records.map((r) => camelize<OutlineSection>(r));
+    setOutlineSections((prev) => [...prev, ...added]);
+    setActiveOutlineId(null);
+  };
+
+  // The same beats as manuscript chapters (replacing a new book's blank first chapter), with the guidance shown while writing.
+  const addTemplateChapters = async (template: OutlineTemplate) => {
+    const res = await fetch(`/api/documents/${id}/chapters/bulk`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ chapters: template.beats, replaceEmptyBook: true }),
+    });
+    const data = (await res.json().catch(() => ({}))) as { error?: string };
+    if (!res.ok) throw new Error(data.error ?? "Please try again.");
+    void notifyBookTreeChanged(id);
   };
 
   const deleteRecord = async (recordId: string) => {
@@ -907,11 +888,18 @@ const deleteTimelineEvent = async (eventId: string) => {
     ...notes.map((n) => ({ kind: "note" as const, id: n.id, name: n.title || "Untitled note", label: "Note" })),
   ];
 
+  // World entries with the category "faction", for outline records and characters.
+  const factions = worldEntries
+    .filter((w) => (w.category ?? "").trim().toLowerCase() === "faction")
+    .map((w) => ({ id: w.id, name: w.title || "Untitled faction" }))
+    .sort((a, b) => a.name.localeCompare(b.name));
+  const questionnaireCharacter = characters.find((c) => c.id === questionnaireCharId) ?? null;
+
   // Show a linked record in its own tab.
   const openLinked = (kind: LinkKind, linkedId: string) => {
     setOpenRecordId(null);
     if (kind === "character") {
-      setActiveCharacter(characters.find((c) => c.id === linkedId) ?? null);
+      setOpenCharacterId(characters.some((c) => c.id === linkedId) ? linkedId : null);
       setCharacterDraft(null);
       setActiveTab("characters");
     } else if (kind === "world") {
@@ -1155,7 +1143,7 @@ const deleteTimelineEvent = async (eventId: string) => {
             {/* Add button */}
             {(() => {
               const addFns: Record<string, () => void> = {
-                characters: () => void addCharacter(),
+                characters: () => { setCharacterDraft(null); setOpenCharacterId("new"); },
                 outline: () => { setActiveOutlineId(null); setOpenRecordId("new"); },
                 world: () => void addWorldEntry(),
                 timeline:   () => void addTimelineEvent(),
@@ -1211,7 +1199,8 @@ const deleteTimelineEvent = async (eventId: string) => {
               characters.map((char) => (
                 <button
                   key={char.id}
-                  onClick={() => { setActiveCharacter(char); setCharacterDraft(null); }}
+                  onClick={() => { setCharacterDraft(null); setOpenCharacterId(char.id); }}
+                  aria-current={openCharacterId === char.id ? "true" : undefined}
                   style={{
                     width: "100%",
                     display: "flex",
@@ -1219,25 +1208,26 @@ const deleteTimelineEvent = async (eventId: string) => {
                     gap: "10px",
                     padding: "10px 16px",
                     background:
-                      activeCharacter?.id === char.id
+                      openCharacterId === char.id
                         ? "var(--gold-subtle)"
                         : "transparent",
                     border: "none",
                     borderLeft:
-                      activeCharacter?.id === char.id
+                      openCharacterId === char.id
                         ? "2px solid var(--gold-primary)"
                         : "2px solid transparent",
                     cursor: "pointer",
                     transition: "all 0.15s",
                     textAlign: "left",
+                    opacity: characterStatus(char.status) === "retired" ? 0.55 : 1,
                   }}
                   onMouseEnter={(e) => {
-                    if (activeCharacter?.id !== char.id)
+                    if (openCharacterId !== char.id)
                       (e.currentTarget as HTMLElement).style.background =
                         "var(--bg-elevated)";
                   }}
                   onMouseLeave={(e) => {
-                    if (activeCharacter?.id !== char.id)
+                    if (openCharacterId !== char.id)
                       (e.currentTarget as HTMLElement).style.background =
                         "transparent";
                   }}
@@ -1263,7 +1253,7 @@ const deleteTimelineEvent = async (eventId: string) => {
                         color: "var(--text-primary)",
                       }}
                     >
-                      {char.name.charAt(0).toUpperCase()}
+                      {(char.name || "?").charAt(0).toUpperCase()}
                     </span>
                   </div>
                   <div style={{ flex: 1, minWidth: 0 }}>
@@ -1277,9 +1267,10 @@ const deleteTimelineEvent = async (eventId: string) => {
                         overflow: "hidden",
                         textOverflow: "ellipsis",
                         whiteSpace: "nowrap",
+                        textDecoration: characterStatus(char.status) === "retired" ? "line-through" : "none",
                       }}
                     >
-                      {char.name}
+                      {char.name || "Unnamed character"}
                     </p>
                     {char.role && (
                       <p
@@ -1301,7 +1292,7 @@ const deleteTimelineEvent = async (eventId: string) => {
               ))}
             {/* Character document upload */}
             {activeTab === "characters" && (
-              <DocumentImportButton kind="character" onParsed={(draft) => { setActiveCharacter(null); setCharacterDraft(draft); }} />
+              <DocumentImportButton kind="character" onParsed={(draft) => { setOpenCharacterId(null); setCharacterDraft(draft); }} />
             )}
 
             {/* Uploaded outlines */}
@@ -1584,402 +1575,28 @@ const deleteTimelineEvent = async (eventId: string) => {
           }}
         >
           
-          {/* Character detail */}
-          {activeTab === "characters" && activeCharacter && (
-            <div style={detailPadding}>
-              {detailHeader(
-                activeCharacter.name || "Unnamed Character",
-                () => void saveCharacter(activeCharacter),
-                () => void deleteCharacter(activeCharacter.id),
-              )}
-              <EntryDocumentCard
-                key={activeCharacter.id}
-                entry={{ name: activeCharacter.name, summary: activeCharacter.role, documentHtml: activeCharacter.documentHtml, documentName: activeCharacter.documentName }}
-                subtitle={activeCharacter.role}
-                hint="Show a Word document (a character profile, a species sheet) for this character, tables and all"
-                onChange={(patch) => updateCharacterDocument(activeCharacter.id, patch)}
-              />
-              <Section title="Identity">
-                <div
-                  style={{
-                    display: "grid",
-                    gridTemplateColumns: "1fr 1fr",
-                    gap: "12px",
-                  }}
-                >
-                  <Field
-                    label="Name"
-                    value={activeCharacter.name}
-                    onChange={(v) =>
-                      setActiveCharacter({ ...activeCharacter, name: v })
-                    }
-                  />
-                  <Field
-                    label="Nickname"
-                    value={activeCharacter.nickname ?? ""}
-                    onChange={(v) =>
-                      setActiveCharacter({ ...activeCharacter, nickname: v })
-                    }
-                  />
-                  <Field
-                    label="Role"
-                    value={activeCharacter.role ?? ""}
-                    onChange={(v) =>
-                      setActiveCharacter({ ...activeCharacter, role: v })
-                    }
-                    placeholder="Protagonist, Antagonist..."
-                  />
-                  <Field
-                    label="Age"
-                    value={activeCharacter.age ?? ""}
-                    onChange={(v) =>
-                      setActiveCharacter({ ...activeCharacter, age: v })
-                    }
-                  />
-                  <Field
-                    label="Gender"
-                    value={activeCharacter.gender ?? ""}
-                    onChange={(v) =>
-                      setActiveCharacter({ ...activeCharacter, gender: v })
-                    }
-                  />
-                  <Field
-                    label="Occupation"
-                    value={activeCharacter.occupation ?? ""}
-                    onChange={(v) =>
-                      setActiveCharacter({ ...activeCharacter, occupation: v })
-                    }
-                  />
-                </div>
-              </Section>
-              <Section title="Physical">
-                <div
-                  style={{
-                    display: "grid",
-                    gridTemplateColumns: "1fr 1fr",
-                    gap: "12px",
-                  }}
-                >
-                  <Field
-                    label="Height & Build"
-                    value={activeCharacter.heightBuild ?? ""}
-                    onChange={(v) =>
-                      setActiveCharacter({ ...activeCharacter, heightBuild: v })
-                    }
-                  />
-                  <Field
-                    label="Hair"
-                    value={activeCharacter.hair ?? ""}
-                    onChange={(v) =>
-                      setActiveCharacter({ ...activeCharacter, hair: v })
-                    }
-                  />
-                  <Field
-                    label="Eyes"
-                    value={activeCharacter.eyes ?? ""}
-                    onChange={(v) =>
-                      setActiveCharacter({ ...activeCharacter, eyes: v })
-                    }
-                  />
-                  <Field
-                    label="Skin Tone"
-                    value={activeCharacter.skinTone ?? ""}
-                    onChange={(v) =>
-                      setActiveCharacter({ ...activeCharacter, skinTone: v })
-                    }
-                  />
-                </div>
-                <Field
-                  label="Distinguishing Features"
-                  value={activeCharacter.distinguishingFeatures ?? ""}
-                  onChange={(v) =>
-                    setActiveCharacter({
-                      ...activeCharacter,
-                      distinguishingFeatures: v,
-                    })
-                  }
-                  multiline
-                />
-                <Field
-                  label="Style & Fashion"
-                  value={activeCharacter.style ?? ""}
-                  onChange={(v) =>
-                    setActiveCharacter({ ...activeCharacter, style: v })
-                  }
-                  multiline
-                />
-                <Field
-                  label="First Impression"
-                  value={activeCharacter.firstImpression ?? ""}
-                  onChange={(v) =>
-                    setActiveCharacter({
-                      ...activeCharacter,
-                      firstImpression: v,
-                    })
-                  }
-                  multiline
-                />
-              </Section>
-              <Section title="Personality">
-                <Field
-                  label="Core Traits (comma separated)"
-                  value={activeCharacter.traits?.join(", ") ?? ""}
-                  onChange={(v) =>
-                    setActiveCharacter({
-                      ...activeCharacter,
-                      traits: v
-                        .split(",")
-                        .map((t) => t.trim())
-                        .filter(Boolean),
-                    })
-                  }
-                />
-                <Field
-                  label="Love Language"
-                  value={activeCharacter.loveLanguage ?? ""}
-                  onChange={(v) =>
-                    setActiveCharacter({ ...activeCharacter, loveLanguage: v })
-                  }
-                />
-                <Field
-                  label="Greatest Strength"
-                  value={activeCharacter.greatestStrength ?? ""}
-                  onChange={(v) =>
-                    setActiveCharacter({
-                      ...activeCharacter,
-                      greatestStrength: v,
-                    })
-                  }
-                  multiline
-                />
-                <Field
-                  label="Fatal Flaw"
-                  value={activeCharacter.fatalFlaw ?? ""}
-                  onChange={(v) =>
-                    setActiveCharacter({ ...activeCharacter, fatalFlaw: v })
-                  }
-                  multiline
-                />
-                <Field
-                  label="Fears"
-                  value={activeCharacter.fears ?? ""}
-                  onChange={(v) =>
-                    setActiveCharacter({ ...activeCharacter, fears: v })
-                  }
-                  multiline
-                />
-                <Field
-                  label="Secrets"
-                  value={activeCharacter.secrets ?? ""}
-                  onChange={(v) =>
-                    setActiveCharacter({ ...activeCharacter, secrets: v })
-                  }
-                  multiline
-                />
-                <Field
-                  label="Under Pressure"
-                  value={activeCharacter.underPressure ?? ""}
-                  onChange={(v) =>
-                    setActiveCharacter({ ...activeCharacter, underPressure: v })
-                  }
-                  multiline
-                />
-                <Field
-                  label="Speech Patterns"
-                  value={activeCharacter.speechPatterns ?? ""}
-                  onChange={(v) =>
-                    setActiveCharacter({
-                      ...activeCharacter,
-                      speechPatterns: v,
-                    })
-                  }
-                  multiline
-                />
-              </Section>
-              <Section title="Background">
-                <Field
-                  label="Backstory"
-                  value={activeCharacter.backstory ?? ""}
-                  onChange={(v) =>
-                    setActiveCharacter({ ...activeCharacter, backstory: v })
-                  }
-                  multiline
-                />
-                <Field
-                  label="Family Situation"
-                  value={activeCharacter.familySituation ?? ""}
-                  onChange={(v) =>
-                    setActiveCharacter({
-                      ...activeCharacter,
-                      familySituation: v,
-                    })
-                  }
-                  multiline
-                />
-                <Field
-                  label="Defining Moment"
-                  value={activeCharacter.definingMoment ?? ""}
-                  onChange={(v) =>
-                    setActiveCharacter({
-                      ...activeCharacter,
-                      definingMoment: v,
-                    })
-                  }
-                  multiline
-                />
-                <Field
-                  label="Education"
-                  value={activeCharacter.education ?? ""}
-                  onChange={(v) =>
-                    setActiveCharacter({ ...activeCharacter, education: v })
-                  }
-                />
-                <Field
-                  label="Greatest Regret"
-                  value={activeCharacter.greatestRegret ?? ""}
-                  onChange={(v) =>
-                    setActiveCharacter({
-                      ...activeCharacter,
-                      greatestRegret: v,
-                    })
-                  }
-                  multiline
-                />
-              </Section>
-              <Section title="Story Role">
-                <Field
-                  label="External Goal"
-                  value={activeCharacter.externalGoal ?? ""}
-                  onChange={(v) =>
-                    setActiveCharacter({ ...activeCharacter, externalGoal: v })
-                  }
-                  multiline
-                />
-                <Field
-                  label="Internal Need"
-                  value={activeCharacter.internalNeed ?? ""}
-                  onChange={(v) =>
-                    setActiveCharacter({ ...activeCharacter, internalNeed: v })
-                  }
-                  multiline
-                />
-                <Field
-                  label="Relationship to MC"
-                  value={activeCharacter.relationshipToMc ?? ""}
-                  onChange={(v) =>
-                    setActiveCharacter({
-                      ...activeCharacter,
-                      relationshipToMc: v,
-                    })
-                  }
-                  multiline
-                />
-                <Field
-                  label="Character Arc"
-                  value={activeCharacter.characterArc ?? ""}
-                  onChange={(v) =>
-                    setActiveCharacter({ ...activeCharacter, characterArc: v })
-                  }
-                  multiline
-                />
-                <Field
-                  label="Notes"
-                  value={activeCharacter.notes ?? ""}
-                  onChange={(v) =>
-                    setActiveCharacter({ ...activeCharacter, notes: v })
-                  }
-                  multiline
-                />
-              </Section>
-              <Section title="Character Questionnaire">
-                {(() => {
-                  const progress = overallProgress(normalizeAnswers(activeCharacter.questionnaire));
-                  return (
-                    <div style={{ display: "flex", flexDirection: "column", gap: "10px" }}>
-                      <p style={{ margin: 0, fontSize: "13px", fontFamily: "var(--font-inter)", lineHeight: 1.6, color: "var(--text-secondary)" }}>
-                        {progress.total} questions about what this character wants and fears, how they talk and act,
-                        the details that make them real, their relationships, and how they change.
-                      </p>
-                      <div style={{ display: "flex", alignItems: "center", gap: "12px", flexWrap: "wrap" }}>
-                        <button
-                          onClick={() => setQuestionnaireOpen(true)}
-                          className="btn-gold"
-                          style={{ display: "flex", alignItems: "center", gap: "6px", padding: "7px 14px", fontSize: "12px", cursor: "pointer" }}>
-                          <NotebookPen style={{ width: "13px", height: "13px" }} />
-                          {progress.answered ? "Continue questionnaire" : "Start questionnaire"}
-                        </button>
-                        <span style={{ fontSize: "12px", fontFamily: "var(--font-inter)", color: "var(--text-dim)" }}>
-                          {progress.answered} of {progress.total} answered
-                        </span>
-                      </div>
-                      <div style={{ height: "3px", background: "var(--border-color)" }}>
-                        <div style={{ height: "100%", width: `${(progress.answered / progress.total) * 100}%`, background: "var(--gold-primary)" }} />
-                      </div>
-                    </div>
-                  );
-                })()}
-              </Section>
-              {questionnaireOpen && (
-                <CharacterQuestionnaire
-                  character={activeCharacter}
-                  storyTitle={docTitle}
-                  value={normalizeAnswers(activeCharacter.questionnaire)}
-                  onChange={(answers) => updateQuestionnaire(activeCharacter.id, answers)}
-                  status={questionnaireStatus}
-                  onClose={closeQuestionnaire}
-                />
-              )}
-              <Section title="Romance" defaultOpen={false}>
-                <Field
-                  label="Attachment Style"
-                  value={activeCharacter.attachmentStyle ?? ""}
-                  onChange={(v) =>
-                    setActiveCharacter({
-                      ...activeCharacter,
-                      attachmentStyle: v,
-                    })
-                  }
-                />
-                <Field
-                  label="How They Love"
-                  value={activeCharacter.howTheyLove ?? ""}
-                  onChange={(v) =>
-                    setActiveCharacter({ ...activeCharacter, howTheyLove: v })
-                  }
-                  multiline
-                />
-                <Field
-                  label="How They Sabotage Relationships"
-                  value={activeCharacter.relationshipSabotage ?? ""}
-                  onChange={(v) =>
-                    setActiveCharacter({
-                      ...activeCharacter,
-                      relationshipSabotage: v,
-                    })
-                  }
-                  multiline
-                />
-                <Field
-                  label="What They Need in a Partner"
-                  value={activeCharacter.partnerTraits ?? ""}
-                  onChange={(v) =>
-                    setActiveCharacter({ ...activeCharacter, partnerTraits: v })
-                  }
-                  multiline
-                />
-                <Field
-                  label="Emotional Wound"
-                  value={activeCharacter.emotionalWound ?? ""}
-                  onChange={(v) =>
-                    setActiveCharacter({
-                      ...activeCharacter,
-                      emotionalWound: v,
-                    })
-                  }
-                  multiline
-                />
-              </Section>
-            </div>
+          {/* Characters */}
+          {activeTab === "characters" && !characterDraft && (
+            <CharacterBoard
+              characters={characters}
+              factions={factions}
+              openId={openCharacterId}
+              onOpen={setOpenCharacterId}
+              onSave={saveCharacter}
+              onDelete={deleteCharacter}
+              onDocumentChange={updateCharacterDocument}
+              onOpenQuestionnaire={setQuestionnaireCharId}
+            />
+          )}
+          {questionnaireCharacter && (
+            <CharacterQuestionnaire
+              character={questionnaireCharacter}
+              storyTitle={docTitle}
+              value={normalizeAnswers(questionnaireCharacter.questionnaire)}
+              onChange={(answers) => updateQuestionnaire(questionnaireCharacter.id, answers)}
+              status={questionnaireStatus}
+              onClose={closeQuestionnaire}
+            />
           )}
 
           {/* Uploaded outline */}
@@ -1998,10 +1615,7 @@ const deleteTimelineEvent = async (eventId: string) => {
           {activeTab === "outline" && !activeOutline && (
             <OutlineBoard
               records={outlineSections}
-              factions={worldEntries
-                .filter((w) => (w.category ?? "").trim().toLowerCase() === "faction")
-                .map((w) => ({ id: w.id, name: w.title || "Untitled faction" }))
-                .sort((a, b) => a.name.localeCompare(b.name))}
+              factions={factions}
               links={outlineLinks}
               characterNames={characters.map((c) => c.name).filter(Boolean)}
               openId={openRecordId}
@@ -2009,6 +1623,15 @@ const deleteTimelineEvent = async (eventId: string) => {
               onSave={saveRecord}
               onDelete={deleteRecord}
               onOpenLink={openLinked}
+              onOpenTemplates={() => setTemplatesOpen(true)}
+            />
+          )}
+          {templatesOpen && (
+            <TemplateGallery
+              onClose={() => setTemplatesOpen(false)}
+              onAddRecords={addTemplateRecords}
+              onAddChapters={addTemplateChapters}
+              existingRecords={outlineSections.length}
             />
           )}
 
@@ -2317,7 +1940,7 @@ const deleteTimelineEvent = async (eventId: string) => {
           )}
           
           {/* Character document review */}
-          {activeTab === "characters" && characterDraft && !activeCharacter && bible && (
+          {activeTab === "characters" && characterDraft && bible && (
             <DocumentImportPreview
               key={characterDraft.doc.fileName + characterDraft.doc.html.length}
               draft={characterDraft}
@@ -2331,7 +1954,6 @@ const deleteTimelineEvent = async (eventId: string) => {
                   ...saved.filter((x) => !prev.some((c) => c.id === x.id)),
                 ]);
                 setCharacterDraft(null);
-                setActiveCharacter(saved[0] ?? null);
               }}
             />
           )}
@@ -2492,75 +2114,6 @@ const deleteTimelineEvent = async (eventId: string) => {
 )}
 
           {/* Empty states */}
-          {activeTab === "characters" && !activeCharacter && !characterDraft && (
-            <div
-              style={{
-                display: "flex",
-                flexDirection: "column",
-                alignItems: "center",
-                justifyContent: "center",
-                height: "100%",
-                textAlign: "center",
-                padding: "3rem",
-              }}
-            >
-              <Users
-                style={{
-                  width: "40px",
-                  height: "40px",
-                  color: "var(--gold-primary)",
-                  opacity: 0.3,
-                  marginBottom: "1rem",
-                }}
-              />
-              <h3
-                style={{
-                  fontFamily: "var(--font-dm-sans)",
-                  fontWeight: 700,
-                  fontSize: "1.1rem",
-                  color: "var(--text-primary)",
-                  marginBottom: "8px",
-                }}
-              >
-                {characters.length === 0
-                  ? "No characters yet"
-                  : "Select a character"}
-              </h3>
-              <p
-                style={{
-                  fontSize: "13px",
-                  fontFamily: "var(--font-inter)",
-                  color: "var(--text-muted)",
-                  marginBottom: "1.5rem",
-                }}
-              >
-                {characters.length === 0
-                  ? "Add your first character, or upload a Word document (a profile or a cast list) to start building your Story Bible."
-                  : "Choose a character from the list to view details."}
-              </p>
-              {characters.length === 0 && (
-                <button
-                  onClick={() => void addCharacter()}
-                  style={{
-                    padding: "10px 20px",
-                    background: "var(--gold-primary)",
-                    color: "var(--bg-primary)",
-                    border: "none",
-                    cursor: "pointer",
-                    fontSize: "13px",
-                    fontFamily: "var(--font-inter)",
-                    fontWeight: 600,
-                    display: "inline-flex",
-                    alignItems: "center",
-                    gap: "8px",
-                  }}
-                >
-                  <Plus style={{ width: "14px", height: "14px" }} /> Add
-                  Character
-                </button>
-              )}
-            </div>
-          )}
 
           {activeTab === "world" && !activeWorld && !worldDraft && (
             <div

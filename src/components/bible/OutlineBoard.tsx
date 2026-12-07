@@ -1,8 +1,12 @@
 "use client";
 
-import { useEffect, useId, useMemo, useRef, useState } from "react";
-import { ChevronDown, ChevronUp, Loader2, Plus, Search, X } from "lucide-react";
+import { useId, useMemo, useRef, useState } from "react";
+import { LayoutList, Lightbulb, Plus, Search } from "lucide-react";
 import { ACTS, actLabel, STATUSES, statusOf, type LinkKind, type RecordStatus } from "@/lib/outlineRecords";
+import {
+  button, cardLabel, cardStyle, cardText, cardTitle, chip, DetailSection, FormField, goldButton, groupHeading, linkButton,
+  RecordDialog as RecordDialogShell, single, StatusChip, textarea,
+} from "./RecordDialog";
 
 /** An outline record (a row of outline_sections, camelCase). */
 export interface OutlineSection {
@@ -18,6 +22,7 @@ export interface OutlineSection {
   openingHook?: string | null;
   closingBeat?: string | null;
   keyEvents?: string | null;
+  /** The beat guide, for a record made from an outline template. */
   purpose?: string | null;
   /** "Scene goal, conflict, and notes". */
   conflict?: string | null;
@@ -81,34 +86,6 @@ export function groupByAct(records: OutlineSection[]): { act: number | null; lab
 export const placeLabel = (r: OutlineSection) =>
   [r.chapterNumber != null && `Chapter ${r.chapterNumber}`, r.sceneNumber != null && `Scene ${r.sceneNumber}`].filter(Boolean).join(" · ");
 
-const STATUS_TONES: Record<RecordStatus, React.CSSProperties> = {
-  canon: { color: "#8cc59a", borderColor: "rgba(140,197,154,0.45)", background: "rgba(140,197,154,0.08)" },
-  tentative: { color: "var(--gold-primary)", borderColor: "var(--gold-border)", background: "var(--gold-subtle)" },
-  retired: { color: "var(--text-dim)", borderColor: "var(--border-color)", background: "transparent" },
-};
-
-const chip: React.CSSProperties = {
-  display: "inline-flex", alignItems: "center", padding: "3px 10px", borderRadius: "999px",
-  border: "1px solid var(--border-color)", color: "var(--text-secondary)", background: "transparent",
-  fontSize: "11.5px", fontFamily: "var(--font-inter)", lineHeight: 1.4, whiteSpace: "nowrap",
-};
-
-const control: React.CSSProperties = {
-  width: "100%", padding: "8px 10px", background: "var(--bg-elevated)", border: "1px solid var(--border-color)",
-  color: "var(--text-primary)", fontSize: "13px", fontFamily: "var(--font-inter)", outline: "none", boxSizing: "border-box",
-};
-
-/** One-line inputs and selects: a set height, since Safari ignores padding on selects. */
-const single: React.CSSProperties = { ...control, height: "36px", padding: "0 10px" };
-
-const button: React.CSSProperties = {
-  display: "inline-flex", alignItems: "center", justifyContent: "center", gap: "6px", padding: "8px 14px",
-  background: "var(--bg-elevated)", border: "1px solid var(--border-color)", color: "var(--text-primary)",
-  cursor: "pointer", fontSize: "12.5px", fontFamily: "var(--font-inter)", fontWeight: 600,
-};
-
-const goldButton: React.CSSProperties = { ...button, background: "var(--gold-primary)", borderColor: "var(--gold-primary)", color: "var(--bg-primary)" };
-
 // ── Board ───────────────────────────────────────────────
 
 /**
@@ -116,7 +93,7 @@ const goldButton: React.CSSProperties = { ...button, background: "var(--gold-pri
  * record" edits a record in a dialog.
  */
 export default function OutlineBoard({
-  records, factions, links, characterNames, openId, onOpen, onSave, onDelete, onOpenLink,
+  records, factions, links, characterNames, openId, onOpen, onSave, onDelete, onOpenLink, onOpenTemplates,
 }: {
   records: OutlineSection[];
   /** World entries with the category "faction". */
@@ -130,6 +107,8 @@ export default function OutlineBoard({
   onSave: (draft: RecordDraft) => Promise<void>;
   onDelete: (id: string) => Promise<void>;
   onOpenLink: (kind: LinkKind, id: string) => void;
+  /** Show the outline templates. */
+  onOpenTemplates: () => void;
 }) {
   const [query, setQuery] = useState("");
   const [faction, setFaction] = useState("all");
@@ -175,6 +154,9 @@ export default function OutlineBoard({
             {records.length} {records.length === 1 ? "record" : "records"}
           </span>
         </h2>
+        <button onClick={onOpenTemplates} title="Start from a story structure: Three Act, Save the Cat!, the Hero's Journey…" style={button}>
+          <LayoutList style={{ width: "13px", height: "13px", color: "var(--gold-primary)" }} /> Templates
+        </button>
         <button onClick={() => onOpen("new")} style={goldButton}>
           <Plus style={{ width: "13px", height: "13px" }} /> New record
         </button>
@@ -208,7 +190,7 @@ export default function OutlineBoard({
       {retiredHidden > 0 && (
         <p style={{ margin: "0 0 0.5rem", fontSize: "11.5px", fontFamily: "var(--font-inter)", color: "var(--text-dim)" }}>
           {retiredHidden} retired {retiredHidden === 1 ? "record is" : "records are"} hidden.{" "}
-          <button onClick={() => setStatus("all")} style={{ padding: 0, background: "none", border: "none", color: "var(--gold-primary)", cursor: "pointer", font: "inherit", textDecoration: "underline" }}>
+          <button onClick={() => setStatus("all")} style={linkButton}>
             Show {retiredHidden === 1 ? "it" : "them"}
           </button>
         </p>
@@ -216,7 +198,12 @@ export default function OutlineBoard({
 
       {records.length === 0 && (
         <div style={{ padding: "3rem 1rem", textAlign: "center", fontSize: "13px", fontFamily: "var(--font-inter)", color: "var(--text-muted)", lineHeight: 1.7 }}>
-          No outline records yet. Add one for each scene or story beat (what happens, its act, chapter and scene, and its impact on the story), or upload an outline from Word.
+          <p style={{ margin: "0 0 14px" }}>
+            No outline records yet. Add one for each scene or story beat (what happens, its act, chapter and scene, and its impact on the story), start from a story structure, or upload an outline from Word.
+          </p>
+          <button onClick={onOpenTemplates} style={button}>
+            <LayoutList style={{ width: "13px", height: "13px", color: "var(--gold-primary)" }} /> Browse outline templates
+          </button>
         </div>
       )}
       {records.length > 0 && shown.length === 0 && (
@@ -225,7 +212,7 @@ export default function OutlineBoard({
           {filtered && (
             <button
               onClick={() => { setQuery(""); setFaction("all"); setStatus("active"); setAct("all"); }}
-              style={{ padding: 0, background: "none", border: "none", color: "var(--gold-primary)", cursor: "pointer", font: "inherit", textDecoration: "underline" }}>
+              style={linkButton}>
               Clear the search and filters
             </button>
           )}
@@ -234,9 +221,7 @@ export default function OutlineBoard({
 
       {groups.map((g) => (
         <section key={g.act ?? "none"} aria-label={g.label}>
-          <h3 style={{ fontFamily: "var(--font-cormorant)", fontWeight: 700, fontSize: "2.1rem", color: "var(--text-primary)", margin: "1.6rem 0 0.8rem", lineHeight: 1.1 }}>
-            {g.label}
-          </h3>
+          <h3 style={groupHeading}>{g.label}</h3>
           {g.records.map((r) => (
             <RecordCard
               key={r.id}
@@ -273,33 +258,27 @@ function RecordCard({ record: r, faction, link, onOpen, onOpenLink }: {
   onOpen: () => void;
   onOpenLink: (kind: LinkKind, id: string) => void;
 }) {
-  const status = statusOf(r.status);
+  const retired = statusOf(r.status) === "retired";
   const place = placeLabel(r);
-  const text: React.CSSProperties = { margin: 0, fontSize: "14px", fontFamily: "var(--font-inter)", color: "var(--text-secondary)", lineHeight: 1.65, whiteSpace: "pre-wrap" };
   return (
-    <article
-      aria-label={r.title || "Untitled record"}
-      style={{
-        padding: "18px 22px 20px", marginBottom: "12px", background: "var(--bg-surface)",
-        border: "1px solid var(--border-color)", borderRadius: "10px", opacity: status === "retired" ? 0.6 : 1,
-      }}>
+    <article aria-label={r.title || "Untitled record"} style={cardStyle(retired)}>
       <div style={{ display: "flex", flexWrap: "wrap", gap: "6px", marginBottom: "10px" }}>
-        <span style={{ ...chip, ...STATUS_TONES[status] }}>{STATUSES.find((s) => s.id === status)!.label}</span>
+        <StatusChip status={r.status} />
         {faction && <span style={chip}>{faction}</span>}
         {r.act != null && <span style={chip}>{actLabel(r.act)}</span>}
         {place && <span style={chip}>{place}</span>}
         {r.povCharacter?.trim() && <span style={chip}>POV · {r.povCharacter.trim()}</span>}
       </div>
-      <h4 style={{ fontFamily: "var(--font-cormorant)", fontWeight: 700, fontSize: "1.65rem", lineHeight: 1.2, color: "var(--text-primary)", margin: "0 0 8px", textDecoration: status === "retired" ? "line-through" : "none" }}>
-        {r.title || "Untitled record"}
-      </h4>
-      {r.content?.trim() && (
-        <p style={{ ...text, display: "-webkit-box", WebkitLineClamp: 4, WebkitBoxOrient: "vertical", overflow: "hidden" }}>{r.content.trim()}</p>
+      <h4 style={cardTitle(retired)}>{r.title || "Untitled record"}</h4>
+      {r.content?.trim() ? (
+        <p style={cardText(4)}>{r.content.trim()}</p>
+      ) : r.purpose?.trim() && (
+        <BeatGuide guidance={r.purpose.trim()} />
       )}
       {r.storyImpact?.trim() && (
         <>
-          <p style={{ margin: "14px 0 3px", fontSize: "13px", fontFamily: "var(--font-inter)", fontWeight: 700, color: "var(--text-primary)" }}>Story impact</p>
-          <p style={{ ...text, display: "-webkit-box", WebkitLineClamp: 3, WebkitBoxOrient: "vertical", overflow: "hidden" }}>{r.storyImpact.trim()}</p>
+          <p style={cardLabel}>Story impact</p>
+          <p style={cardText(3)}>{r.storyImpact.trim()}</p>
         </>
       )}
       {link && (
@@ -315,10 +294,24 @@ function RecordCard({ record: r, faction, link, onOpen, onOpenLink }: {
   );
 }
 
+/** A template beat's guidance: what the beat should do, as a question to answer. */
+function BeatGuide({ guidance }: { guidance: string }) {
+  return (
+    <div style={{ display: "flex", gap: "9px", padding: "9px 12px", background: "var(--gold-subtle)", borderLeft: "2px solid var(--gold-border)" }}>
+      <Lightbulb aria-hidden style={{ width: "13px", height: "13px", color: "var(--gold-primary)", flexShrink: 0, marginTop: "3px" }} />
+      <p style={{ margin: 0, fontSize: "13px", fontFamily: "var(--font-inter)", color: "var(--text-secondary)", lineHeight: 1.55 }}>
+        <span style={{ fontSize: "10.5px", fontWeight: 600, letterSpacing: "0.08em", textTransform: "uppercase", color: "var(--gold-primary)", marginRight: "6px" }}>Beat guide</span>
+        {guidance}
+      </p>
+    </div>
+  );
+}
+
 // ── Record dialog ───────────────────────────────────────
 
 /** The older, more detailed outline fields, kept under "More details". */
 const MORE: { key: keyof OutlineSection; label: string; long?: boolean }[] = [
+  { key: "purpose", label: "Beat guide", long: true },
   { key: "type", label: "Type" },
   { key: "timeline", label: "Timeline" },
   { key: "location", label: "Location" },
@@ -337,19 +330,6 @@ const MORE: { key: keyof OutlineSection; label: string; long?: boolean }[] = [
   { key: "craftNotes", label: "Craft notes", long: true },
 ];
 
-const labelText: React.CSSProperties = { display: "block", marginBottom: "5px", fontSize: "12.5px", fontFamily: "var(--font-inter)", color: "var(--text-secondary)" };
-
-/** A labelled control in the record form; `id` is the control's id. */
-function FormField({ id, label, hint, wide = false, children }: { id: string; label: string; hint?: string; wide?: boolean; children: React.ReactNode }) {
-  return (
-    <div style={wide ? { gridColumn: "1 / -1" } : undefined}>
-      <label htmlFor={id} style={labelText}>{label}</label>
-      {children}
-      {hint && <span style={{ display: "block", marginTop: "4px", fontSize: "11px", fontFamily: "var(--font-inter)", color: "var(--text-dim)", lineHeight: 1.5 }}>{hint}</span>}
-    </div>
-  );
-}
-
 function RecordDialog({ initial, factions, links, characterNames, onClose, onSave, onDelete }: {
   initial: RecordDraft;
   factions: { id: string; name: string }[];
@@ -360,63 +340,13 @@ function RecordDialog({ initial, factions, links, characterNames, onClose, onSav
   onDelete: (id: string) => Promise<void>;
 }) {
   const [draft, setDraft] = useState<RecordDraft>(initial);
-  const [busy, setBusy] = useState<null | "save" | "retire" | "restore" | "delete">(null);
-  const [error, setError] = useState<string | null>(null);
-  const [confirmDelete, setConfirmDelete] = useState(false);
-  const filledMore = MORE.filter((m) => String(initial[m.key] ?? "").trim()).length;
-  const [moreOpen, setMoreOpen] = useState(false);
-  const panel = useRef<HTMLDivElement>(null);
+  // Not counting the type, which every record has, or the beat guide, shown above the form.
+  const filledMore = MORE.filter((m) => m.key !== "type" && m.key !== "purpose" && String(initial[m.key] ?? "").trim()).length;
   const titleInput = useRef<HTMLInputElement>(null);
   const uid = useId();
 
-  const isNew = !initial.id;
   const status = statusOf(draft.status);
-  const dirty = JSON.stringify(draft) !== JSON.stringify(initial);
   const set = (patch: Partial<RecordDraft>) => setDraft((d) => ({ ...d, ...patch }));
-
-  const close = () => {
-    if (busy) return;
-    if (dirty && !window.confirm("Discard your changes to this record?")) return;
-    onClose();
-  };
-
-  // Focus the title on open, and give focus back to what opened the dialog on close.
-  useEffect(() => {
-    const opener = document.activeElement as HTMLElement | null;
-    titleInput.current?.focus();
-    return () => opener?.focus?.();
-  }, []);
-
-  const keyDown = (e: React.KeyboardEvent) => {
-    if (e.key === "Escape") {
-      e.preventDefault();
-      close();
-    }
-    if (e.key !== "Tab" || !panel.current) return;
-    // Keep Tab within the dialog.
-    const focusable = Array.from(panel.current.querySelectorAll<HTMLElement>("input, select, textarea, button, summary"))
-      .filter((el) => !(el as HTMLButtonElement).disabled && el.offsetParent !== null);
-    const [first, end] = [focusable[0], focusable[focusable.length - 1]];
-    if (e.shiftKey && document.activeElement === first) {
-      e.preventDefault();
-      end?.focus();
-    } else if (!e.shiftKey && document.activeElement === end) {
-      e.preventDefault();
-      first?.focus();
-    }
-  };
-
-  const run = async (what: NonNullable<typeof busy>, work: () => Promise<void>) => {
-    setBusy(what);
-    setError(null);
-    try {
-      await work();
-      onClose();
-    } catch (err) {
-      setError(err instanceof TypeError ? "Couldn't reach the server. Check your connection and try again." : (err as Error).message);
-      setBusy(null);
-    }
-  };
   const save = (patch: Partial<RecordDraft> = {}) => onSave({ ...draft, ...patch, title: draft.title?.trim() || "Untitled record" });
 
   const number = (value: string) => (value === "" ? null : Math.max(0, Math.floor(Number(value))));
@@ -424,162 +354,105 @@ function RecordDialog({ initial, factions, links, characterNames, onClose, onSav
   const linkMissing = linkValue && !links.some((l) => `${l.kind}:${l.id}` === linkValue);
   const factionMissing = draft.factionId && !factions.some((f) => f.id === draft.factionId);
   const acts = [...new Set([...ACTS, ...(draft.act != null ? [draft.act] : [])])].sort((a, b) => a - b);
-  const spin = <Loader2 className="animate-spin" style={{ width: "13px", height: "13px" }} />;
 
   return (
-    <div
-      onMouseDown={(e) => { if (e.target === e.currentTarget) close(); }}
-      style={{ position: "fixed", inset: 0, zIndex: 60, background: "rgba(0,0,0,0.6)", display: "flex", alignItems: "center", justifyContent: "center", padding: "24px" }}>
-      <div
-        ref={panel}
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="outline-record-heading"
-        onKeyDown={keyDown}
-        style={{
-          width: "100%", maxWidth: "720px", maxHeight: "100%", display: "flex", flexDirection: "column",
-          background: "var(--bg-surface)", border: "1px solid var(--gold-border)", borderRadius: "14px", boxShadow: "0 24px 60px rgba(0,0,0,0.5)",
-        }}>
-        <div style={{ display: "flex", alignItems: "center", gap: "10px", padding: "16px 22px 12px", borderBottom: "1px solid var(--border-color)" }}>
-          <h2 id="outline-record-heading" style={{ flex: 1, margin: 0, fontFamily: "var(--font-cormorant)", fontWeight: 700, fontSize: "1.6rem", color: "var(--text-primary)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-            {isNew ? "New record" : initial.title || "Untitled record"}
-          </h2>
-          <button onClick={close} aria-label="Close" style={{ ...button, padding: "6px", background: "transparent", border: "none", color: "var(--text-muted)" }}>
-            <X style={{ width: "16px", height: "16px" }} />
-          </button>
+    <RecordDialogShell
+      heading={initial.id ? initial.title || "Untitled record" : "New record"}
+      isNew={!initial.id}
+      retired={initial.status === "retired"}
+      dirty={JSON.stringify(draft) !== JSON.stringify(initial)}
+      retireHint="Hide it from the outline without deleting it"
+      initialFocus={titleInput}
+      onClose={onClose}
+      onSave={() => save()}
+      onRetire={() => save({ status: "retired" })}
+      onRestore={() => save({ status: "tentative" })}
+      onDelete={() => onDelete(initial.id!)}>
+      {draft.purpose?.trim() && (
+        <div style={{ gridColumn: "1 / -1" }}>
+          <BeatGuide guidance={draft.purpose.trim()} />
         </div>
-
-        <div style={{ flex: 1, overflowY: "auto", padding: "16px 22px", display: "grid", gridTemplateColumns: "1fr 1fr", gap: "14px 16px", alignContent: "start" }}>
-          <FormField id={`${uid}-title`} label="Title" wide>
-            <input id={`${uid}-title`} ref={titleInput} value={draft.title ?? ""} onChange={(e) => set({ title: e.target.value })} placeholder="What happens, in a few words" style={single} />
-          </FormField>
-          <FormField
-            id={`${uid}-faction`}
-            label="Faction"
-            hint={factions.length === 0 ? "Add factions in the World tab, with the category “faction”." : undefined}>
-            <select id={`${uid}-faction`} value={draft.factionId ?? ""} onChange={(e) => set({ factionId: e.target.value || null })} style={{ ...single, cursor: "pointer" }}>
-              <option value="">None</option>
-              {factions.map((f) => <option key={f.id} value={f.id}>{f.name}</option>)}
-              {factionMissing && <option value={draft.factionId!}>(deleted faction)</option>}
-            </select>
-          </FormField>
-          <FormField id={`${uid}-status`} label="Canon status" hint={STATUSES.find((s) => s.id === status)!.hint}>
-            <select id={`${uid}-status`} value={status} onChange={(e) => set({ status: e.target.value })} style={{ ...single, cursor: "pointer" }}>
-              {STATUSES.map((s) => <option key={s.id} value={s.id}>{s.label}</option>)}
-            </select>
-          </FormField>
-          <FormField id={`${uid}-act`} label="Act">
-            <select id={`${uid}-act`} value={draft.act ?? ""} onChange={(e) => set({ act: e.target.value ? Number(e.target.value) : null })} style={{ ...single, cursor: "pointer" }}>
-              <option value="">Not placed yet</option>
-              {acts.map((a) => <option key={a} value={a}>{actLabel(a)}</option>)}
-            </select>
-          </FormField>
-          <FormField id={`${uid}-pov`} label="Point of view">
-            <input id={`${uid}-pov`} list={`${uid}-pov-names`} value={draft.povCharacter ?? ""} onChange={(e) => set({ povCharacter: e.target.value })} style={single} />
-            <datalist id={`${uid}-pov-names`}>
-              {characterNames.map((n) => <option key={n} value={n} />)}
-            </datalist>
-          </FormField>
-          <FormField id={`${uid}-chapter`} label="Chapter number">
-            <input id={`${uid}-chapter`} type="number" min={0} step={1} inputMode="numeric" value={draft.chapterNumber ?? ""} onChange={(e) => set({ chapterNumber: number(e.target.value) })} style={single} />
-          </FormField>
-          <FormField id={`${uid}-scene`} label="Scene number">
-            <input id={`${uid}-scene`} type="number" min={0} step={1} inputMode="numeric" value={draft.sceneNumber ?? ""} onChange={(e) => set({ sceneNumber: number(e.target.value) })} style={single} />
-          </FormField>
-          <FormField id={`${uid}-related`} label="Related record" wide>
-            <select
-              id={`${uid}-related`}
-              value={linkValue}
-              onChange={(e) => {
-                const [kind, ...id] = e.target.value.split(":");
-                set(kind ? { relatedKind: kind, relatedId: id.join(":") } : { relatedKind: null, relatedId: null });
-              }}
-              style={{ ...single, cursor: "pointer" }}>
-              <option value="">None</option>
-              {LINK_GROUPS.map((g) => {
-                const options = links.filter((l) => l.kind === g.kind);
-                return options.length > 0 && (
-                  <optgroup key={g.kind} label={g.label}>
-                    {options.map((l) => (
-                      <option key={l.id} value={`${l.kind}:${l.id}`}>{l.name}{g.kind === "world" ? ` (${l.label})` : ""}</option>
-                    ))}
-                  </optgroup>
-                );
-              })}
-              {linkMissing && <option value={linkValue}>(deleted record)</option>}
-            </select>
-          </FormField>
-          <FormField id={`${uid}-content`} label="What happens" wide>
-            <textarea id={`${uid}-content`} value={draft.content ?? ""} onChange={(e) => set({ content: e.target.value })} rows={3} style={{ ...control, resize: "vertical", lineHeight: 1.6 }} />
-          </FormField>
-          <FormField id={`${uid}-conflict`} label="Scene goal, conflict, and notes" wide>
-            <textarea id={`${uid}-conflict`} value={draft.conflict ?? ""} onChange={(e) => set({ conflict: e.target.value })} rows={3} style={{ ...control, resize: "vertical", lineHeight: 1.6 }} />
-          </FormField>
-          <FormField id={`${uid}-impact`} label="Story impact" wide>
-            <textarea id={`${uid}-impact`} value={draft.storyImpact ?? ""} onChange={(e) => set({ storyImpact: e.target.value })} rows={3} placeholder="What this changes or sets in motion" style={{ ...control, resize: "vertical", lineHeight: 1.6 }} />
-          </FormField>
-
-          <div style={{ gridColumn: "1 / -1", border: "1px solid var(--border-color)" }}>
-            <button
-              onClick={() => setMoreOpen((o) => !o)}
-              aria-expanded={moreOpen}
-              style={{ ...button, width: "100%", justifyContent: "space-between", border: "none", background: "var(--bg-elevated)", color: "var(--text-muted)", fontSize: "11px", letterSpacing: "0.08em", textTransform: "uppercase" }}>
-              <span>More details{filledMore > 0 && <span style={{ marginLeft: "8px", letterSpacing: 0, textTransform: "none", color: "var(--gold-primary)" }}>{filledMore} filled in</span>}</span>
-              {moreOpen ? <ChevronUp style={{ width: "13px", height: "13px" }} /> : <ChevronDown style={{ width: "13px", height: "13px" }} />}
-            </button>
-            {moreOpen && (
-              <div style={{ padding: "14px", display: "grid", gridTemplateColumns: "1fr 1fr", gap: "12px 14px" }}>
-                {MORE.map((m) => (
-                  <FormField key={m.key} id={`${uid}-${m.key}`} label={m.label} wide={m.long}>
-                    {m.long ? (
-                      <textarea id={`${uid}-${m.key}`} value={String(draft[m.key] ?? "")} onChange={(e) => set({ [m.key]: e.target.value })} rows={2} style={{ ...control, resize: "vertical", lineHeight: 1.6 }} />
-                    ) : (
-                      <input id={`${uid}-${m.key}`} value={String(draft[m.key] ?? "")} onChange={(e) => set({ [m.key]: e.target.value })} style={single} />
-                    )}
-                  </FormField>
+      )}
+      <FormField id={`${uid}-title`} label="Title" wide>
+        <input id={`${uid}-title`} ref={titleInput} value={draft.title ?? ""} onChange={(e) => set({ title: e.target.value })} placeholder="What happens, in a few words" style={single} />
+      </FormField>
+      <FormField
+        id={`${uid}-faction`}
+        label="Faction"
+        hint={factions.length === 0 ? "Add factions in the World tab, with the category “faction”." : undefined}>
+        <select id={`${uid}-faction`} value={draft.factionId ?? ""} onChange={(e) => set({ factionId: e.target.value || null })} style={{ ...single, cursor: "pointer" }}>
+          <option value="">None</option>
+          {factions.map((f) => <option key={f.id} value={f.id}>{f.name}</option>)}
+          {factionMissing && <option value={draft.factionId!}>(deleted faction)</option>}
+        </select>
+      </FormField>
+      <FormField id={`${uid}-status`} label="Canon status" hint={STATUSES.find((s) => s.id === status)!.hint}>
+        <select id={`${uid}-status`} value={status} onChange={(e) => set({ status: e.target.value })} style={{ ...single, cursor: "pointer" }}>
+          {STATUSES.map((s) => <option key={s.id} value={s.id}>{s.label}</option>)}
+        </select>
+      </FormField>
+      <FormField id={`${uid}-act`} label="Act">
+        <select id={`${uid}-act`} value={draft.act ?? ""} onChange={(e) => set({ act: e.target.value ? Number(e.target.value) : null })} style={{ ...single, cursor: "pointer" }}>
+          <option value="">Not placed yet</option>
+          {acts.map((a) => <option key={a} value={a}>{actLabel(a)}</option>)}
+        </select>
+      </FormField>
+      <FormField id={`${uid}-pov`} label="Point of view">
+        <input id={`${uid}-pov`} list={`${uid}-pov-names`} value={draft.povCharacter ?? ""} onChange={(e) => set({ povCharacter: e.target.value })} style={single} />
+        <datalist id={`${uid}-pov-names`}>
+          {characterNames.map((n) => <option key={n} value={n} />)}
+        </datalist>
+      </FormField>
+      <FormField id={`${uid}-chapter`} label="Chapter number">
+        <input id={`${uid}-chapter`} type="number" min={0} step={1} inputMode="numeric" value={draft.chapterNumber ?? ""} onChange={(e) => set({ chapterNumber: number(e.target.value) })} style={single} />
+      </FormField>
+      <FormField id={`${uid}-scene`} label="Scene number">
+        <input id={`${uid}-scene`} type="number" min={0} step={1} inputMode="numeric" value={draft.sceneNumber ?? ""} onChange={(e) => set({ sceneNumber: number(e.target.value) })} style={single} />
+      </FormField>
+      <FormField id={`${uid}-related`} label="Related record" wide>
+        <select
+          id={`${uid}-related`}
+          value={linkValue}
+          onChange={(e) => {
+            const [kind, ...id] = e.target.value.split(":");
+            set(kind ? { relatedKind: kind, relatedId: id.join(":") } : { relatedKind: null, relatedId: null });
+          }}
+          style={{ ...single, cursor: "pointer" }}>
+          <option value="">None</option>
+          {LINK_GROUPS.map((g) => {
+            const options = links.filter((l) => l.kind === g.kind);
+            return options.length > 0 && (
+              <optgroup key={g.kind} label={g.label}>
+                {options.map((l) => (
+                  <option key={l.id} value={`${l.kind}:${l.id}`}>{l.name}{g.kind === "world" ? ` (${l.label})` : ""}</option>
                 ))}
-              </div>
-            )}
-          </div>
-        </div>
+              </optgroup>
+            );
+          })}
+          {linkMissing && <option value={linkValue}>(deleted record)</option>}
+        </select>
+      </FormField>
+      <FormField id={`${uid}-content`} label="What happens" wide>
+        <textarea id={`${uid}-content`} value={draft.content ?? ""} onChange={(e) => set({ content: e.target.value })} rows={3} style={textarea} />
+      </FormField>
+      <FormField id={`${uid}-conflict`} label="Scene goal, conflict, and notes" wide>
+        <textarea id={`${uid}-conflict`} value={draft.conflict ?? ""} onChange={(e) => set({ conflict: e.target.value })} rows={3} style={textarea} />
+      </FormField>
+      <FormField id={`${uid}-impact`} label="Story impact" wide>
+        <textarea id={`${uid}-impact`} value={draft.storyImpact ?? ""} onChange={(e) => set({ storyImpact: e.target.value })} rows={3} placeholder="What this changes or sets in motion" style={textarea} />
+      </FormField>
 
-        <div style={{ padding: "12px 22px 16px", borderTop: "1px solid var(--border-color)" }}>
-          {error && (
-            <p role="alert" style={{ margin: "0 0 10px", fontSize: "12px", fontFamily: "var(--font-inter)", color: "#ef4444", lineHeight: 1.5 }}>{error}</p>
-          )}
-          <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
-            {!isNew && initial.status !== "retired" && (
-              <button onClick={() => void run("retire", () => save({ status: "retired" }))} disabled={!!busy} title="Hide it from the outline without deleting it" style={{ ...button, borderRadius: "8px" }}>
-                {busy === "retire" && spin} Retire record
-              </button>
+      <DetailSection title="More details" filled={filledMore}>
+        {MORE.map((m) => (
+          <FormField key={m.key} id={`${uid}-${m.key}`} label={m.label} wide={m.long}>
+            {m.long ? (
+              <textarea id={`${uid}-${m.key}`} value={String(draft[m.key] ?? "")} onChange={(e) => set({ [m.key]: e.target.value })} rows={2} style={textarea} />
+            ) : (
+              <input id={`${uid}-${m.key}`} value={String(draft[m.key] ?? "")} onChange={(e) => set({ [m.key]: e.target.value })} style={single} />
             )}
-            {!isNew && initial.status === "retired" && !confirmDelete && (
-              <>
-                <button onClick={() => void run("restore", () => save({ status: "tentative" }))} disabled={!!busy} style={{ ...button, borderRadius: "8px" }}>
-                  {busy === "restore" && spin} Restore record
-                </button>
-                <button onClick={() => setConfirmDelete(true)} disabled={!!busy} style={{ ...button, borderRadius: "8px", color: "#ef4444", borderColor: "rgba(239,68,68,0.4)", background: "transparent" }}>
-                  Delete
-                </button>
-              </>
-            )}
-            {confirmDelete && (
-              <span role="alertdialog" aria-label="Delete record" style={{ display: "inline-flex", alignItems: "center", gap: "8px", fontSize: "12px", fontFamily: "var(--font-inter)", color: "var(--text-secondary)" }}>
-                Delete this record for good?
-                <button onClick={() => void run("delete", () => onDelete(initial.id!))} disabled={!!busy} style={{ ...button, borderRadius: "8px", background: "#dc2626", borderColor: "#dc2626", color: "#fff" }}>
-                  {busy === "delete" && spin} Delete
-                </button>
-                <button onClick={() => setConfirmDelete(false)} disabled={!!busy} style={{ ...button, borderRadius: "8px" }}>Keep</button>
-              </span>
-            )}
-            <span style={{ flex: 1 }} />
-            <button onClick={close} disabled={!!busy} style={{ ...button, borderRadius: "8px", background: "transparent", color: "var(--text-muted)" }}>Cancel</button>
-            <button onClick={() => void run("save", () => save())} disabled={!!busy} style={{ ...goldButton, borderRadius: "8px" }}>
-              {busy === "save" && spin} Save record
-            </button>
-          </div>
-        </div>
-      </div>
-    </div>
+          </FormField>
+        ))}
+      </DetailSection>
+    </RecordDialogShell>
   );
 }
