@@ -64,7 +64,8 @@ export const cardLabel: React.CSSProperties = {
   margin: "14px 0 3px", fontSize: "13px", fontFamily: "var(--font-inter)", fontWeight: 700, color: "var(--text-primary)",
 };
 
-const STATUS_TONES: Record<RecordStatus, React.CSSProperties> = {
+/** A canon status's colours: text, border, background. */
+export const STATUS_TONES: Record<RecordStatus, React.CSSProperties> = {
   canon: { color: "#8cc59a", borderColor: "rgba(140,197,154,0.45)", background: "rgba(140,197,154,0.08)" },
   tentative: { color: "var(--gold-primary)", borderColor: "var(--gold-border)", background: "var(--gold-subtle)" },
   retired: { color: "var(--text-dim)", borderColor: "var(--border-color)", background: "transparent" },

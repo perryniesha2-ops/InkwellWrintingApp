@@ -33,6 +33,7 @@ import { useEditorPrefs } from "@/hooks/useEditorPrefs";
 import { useStoryElements } from "@/hooks/useStoryElements";
 import { useNotes } from "@/hooks/useNotes";
 import { useOutlineDocs } from "@/hooks/useOutlineDocs";
+import { useOutlineRecords } from "@/hooks/useOutlineRecords";
 import type { NoteKind } from "@/lib/notes";
 import type { NewElementType } from "@/lib/storyElements";
 import GuidanceBanner from "@/components/editor/GuidanceBanner";
@@ -282,6 +283,7 @@ const [coverButtonPos, setCoverButtonPos] = useState({ top: 0, right: 0 });
   const [notesOpen, setNotesOpen] = useState(false);
   const [selectedNoteId, setSelectedNoteId] = useState<string | null>(null);
   const outlineDocs = useOutlineDocs(doc?.id);
+  const outlineRecords = useOutlineRecords(storyElements.bibleId, storyElements.outlineRows);
   const [outlineOpen, setOutlineOpen] = useState(false);
   const [selectedOutlineId, setSelectedOutlineId] = useState<string | null>(null);
   // Things left out of an outline when it was uploaded (images).
@@ -827,6 +829,17 @@ useEffect(() => {
     setCommentsOpen(panel === "comments" ? (o) => !o : false);
   };
 
+  // Outline records can change in the Story Bible: get them fresh when the panel opens.
+  const reloadOutlineRecords = outlineRecords.reload;
+  useEffect(() => {
+    if (outlineOpen) void reloadOutlineRecords();
+  }, [outlineOpen, reloadOutlineRecords]);
+  // Story Bible names, for outline records' factions and linked records.
+  const storyNames = useMemo(
+    () => new Map(storyElements.elements.map((e) => [`${e.kind}:${e.id}`, e.name || "Untitled"])),
+    [storyElements.elements],
+  );
+
   // Show an outline (or the list of them, for null) in the right sidebar.
   const openOutline = (outlineId: string | null) => {
     openRightPanel("outline");
@@ -1343,6 +1356,7 @@ useEffect(() => {
             onOpenNote={openNote}
             onCreateNote={(kind) => void createNote(kind)}
             outlines={outlineDocs.outlines}
+            outlineRecordCount={outlineRecords.records.length}
             onOpenOutline={openOutline}
             onUploadOutline={(file) => uploadOutline(file).catch((err: Error) => alert(err.message))}
           />
@@ -1596,6 +1610,9 @@ useEffect(() => {
   <OutlinePanel
     api={outlineDocs}
     documentId={doc.id}
+    records={outlineRecords.records}
+    recordsLoaded={outlineRecords.loaded}
+    names={storyNames}
     selectedId={selectedOutlineId}
     onSelect={setSelectedOutlineId}
     chapterTitle={view === "write" ? activeChapter?.title ?? "" : ""}

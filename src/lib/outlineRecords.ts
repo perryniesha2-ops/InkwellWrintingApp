@@ -21,6 +21,68 @@ const ROMAN = ["", "I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X"];
 export const ACTS = [1, 2, 3, 4, 5];
 export const actLabel = (act: number) => `Act ${ROMAN[act] ?? act}`;
 
+/** An outline record (a row of outline_sections, camelCase). */
+export interface OutlineSection {
+  id: string;
+  title: string;
+  type?: string | null;
+  orderIndex?: number | null;
+  /** "What happens". */
+  content?: string | null;
+  povCharacter?: string | null;
+  timeline?: string | null;
+  location?: string | null;
+  openingHook?: string | null;
+  closingBeat?: string | null;
+  keyEvents?: string | null;
+  /** The beat guide, for a record made from an outline template. */
+  purpose?: string | null;
+  /** "Scene goal, conflict, and notes". */
+  conflict?: string | null;
+  stakes?: string | null;
+  secretsRevealed?: string | null;
+  emotionalStart?: string | null;
+  emotionalEnd?: string | null;
+  readerFeels?: string | null;
+  pacing?: string | null;
+  themes?: string | null;
+  foreshadowing?: string | null;
+  callbacks?: string | null;
+  craftNotes?: string | null;
+  status?: string | null;
+  act?: number | null;
+  chapterNumber?: number | null;
+  sceneNumber?: number | null;
+  factionId?: string | null;
+  relatedKind?: string | null;
+  relatedId?: string | null;
+  storyImpact?: string | null;
+}
+
+const last = Number.MAX_SAFE_INTEGER;
+/** Story order within an act: chapter, then scene, then the order they were added. */
+const byPlace = (a: OutlineSection, b: OutlineSection) =>
+  (a.chapterNumber ?? last) - (b.chapterNumber ?? last) ||
+  (a.sceneNumber ?? last) - (b.sceneNumber ?? last) ||
+  (a.orderIndex ?? 0) - (b.orderIndex ?? 0);
+
+/** Records grouped by act, in story order; records without an act come last. */
+export function groupByAct(records: OutlineSection[]): { act: number | null; label: string; records: OutlineSection[] }[] {
+  const acts = [...new Set(records.map((r) => r.act ?? null))].sort((a, b) => (a ?? last) - (b ?? last));
+  return acts.map((act) => ({
+    act,
+    label: act === null ? "Not placed in an act" : actLabel(act),
+    records: records.filter((r) => (r.act ?? null) === act).sort(byPlace),
+  }));
+}
+
+/** "Chapter 3 · Scene 2", or "" without either. */
+export const placeLabel = (r: OutlineSection) =>
+  [r.chapterNumber != null && `Chapter ${r.chapterNumber}`, r.sceneNumber != null && `Scene ${r.sceneNumber}`].filter(Boolean).join(" · ");
+
+/** The editor's Outline panel selection for the outline records (rather than an uploaded outline). */
+export const OUTLINE_RECORDS = "records";
+
 export type LinkKind = "character" | "world" | "timeline" | "note";
 export const LINK_KINDS: LinkKind[] = ["character", "world", "timeline", "note"];
 
@@ -62,4 +124,28 @@ export function characterMigrationMessage(error: { code?: string; message: strin
   return missing
     ? "The database needs an update before characters can have a faction, canon status or story impact. Run the migration supabase/migrations/20261206030000_character_records.sql, then try again."
     : null;
+}
+
+/** A database row (snake_case) as an outline record (camelCase). */
+export function outlineRecordFromRow(row: Record<string, unknown>): OutlineSection {
+  return Object.fromEntries(
+    Object.entries(row).map(([key, value]) => [key.replace(/_([a-z])/g, (_, c: string) => c.toUpperCase()), value]),
+  ) as unknown as OutlineSection;
+}
+
+const normalTitle = (s: string) => s.trim().toLowerCase().replace(/\s+/g, " ");
+
+/**
+ * The records for a chapter or scene, by its title: records with the same
+ * title (a template's beats), or in its chapter when the title starts
+ * "Chapter 3" or "Ch 3".
+ */
+export function recordsForChapter(records: OutlineSection[], chapterTitle: string): OutlineSection[] {
+  const title = normalTitle(chapterTitle);
+  if (!title) return [];
+  const numbered = /^ch(?:apter)?\.?\s*(\d+)\b/i.exec(title);
+  const number = numbered ? Number(numbered[1]) : null;
+  return records.filter((r) =>
+    (r.title && normalTitle(r.title) === title) ||
+    (number !== null && r.chapterNumber === number));
 }

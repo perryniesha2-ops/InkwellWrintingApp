@@ -3,15 +3,22 @@
 import { useRef, useState } from "react";
 import Link from "next/link";
 import { AnimatePresence, motion } from "framer-motion";
-import { ArrowLeft, BookMarked, FileUp, ListTree, Loader2, X } from "lucide-react";
+import { ArrowLeft, BookMarked, FileUp, LayoutList, ListTree, Loader2, X } from "lucide-react";
 import OutlineViewer from "@/components/outline/OutlineViewer";
+import OutlineRecordsView from "@/components/editor/OutlineRecordsView";
 import { timeAgo } from "@/components/editor/NotesPanel";
 import type { OutlineDocsApi } from "@/hooks/useOutlineDocs";
+import { OUTLINE_RECORDS, type OutlineSection } from "@/lib/outlineRecords";
 
 interface OutlinePanelProps {
   api: OutlineDocsApi;
   documentId: string;
-  /** The outline to show, or null for the list (or the only outline). */
+  /** The Story Bible's outline records. */
+  records: OutlineSection[];
+  recordsLoaded: boolean;
+  /** Story Bible names by "character:<id>" and "world:<id>", for the records' factions and links. */
+  names: Map<string, string>;
+  /** The outline to show (an uploaded outline's id, or OUTLINE_RECORDS), or null for the list (or the only outline). */
   selectedId: string | null;
   onSelect: (id: string | null) => void;
   /** The chapter open in the editor, to jump to its part of the outline. */
@@ -33,14 +40,20 @@ const small: React.CSSProperties = { fontSize: "11px", fontFamily: "var(--font-i
 
 /** An outline from the Story Bible, beside the manuscript. */
 export default function OutlinePanel({
-  api, documentId, selectedId, onSelect, chapterTitle, onUpload, notice, onDismissNotice, isOpen, onClose, readOnly = false,
+  api, documentId, records, recordsLoaded, names, selectedId, onSelect, chapterTitle, onUpload, notice, onDismissNotice, isOpen, onClose, readOnly = false,
 }: OutlinePanelProps) {
   const fileRef = useRef<HTMLInputElement>(null);
   const [uploading, setUploading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const { outlines } = api;
-  const current = outlines.find((o) => o.id === selectedId) ?? (outlines.length === 1 ? outlines[0] : null);
+  const hasRecords = records.length > 0;
+  // The outline records and each uploaded outline; with just one, it's shown without the list.
+  const sources = (hasRecords ? 1 : 0) + outlines.length;
+  const showRecords = hasRecords && (selectedId === OUTLINE_RECORDS || (selectedId === null && sources === 1));
+  const current = showRecords
+    ? null
+    : outlines.find((o) => o.id === selectedId) ?? (selectedId === null && sources === 1 ? outlines[0] ?? null : null);
   const shownNotice = current && notice?.id === current.id ? notice.warnings : null;
 
   const upload = async (file: File) => {
@@ -113,9 +126,21 @@ export default function OutlinePanel({
               </p>
             )}
 
-            {current ? (
+            {showRecords ? (
               <>
-                {outlines.length > 1 && (
+                {sources > 1 && (
+                  <button onClick={() => onSelect(null)} style={{ ...iconButton, gap: "6px", padding: "0 0 10px", fontSize: "11px", color: "var(--text-dim)" }}>
+                    <ArrowLeft style={{ width: "12px", height: "12px" }} /> All outlines
+                  </button>
+                )}
+                <h2 style={{ fontFamily: "var(--font-dm-sans)", fontWeight: 800, fontSize: "16px", color: "var(--text-primary)", margin: "0 0 2px" }}>
+                  Outline records
+                </h2>
+                <OutlineRecordsView records={records} documentId={documentId} chapterTitle={chapterTitle} names={names} readOnly={readOnly} />
+              </>
+            ) : current ? (
+              <>
+                {sources > 1 && (
                   <button onClick={() => onSelect(null)} style={{ ...iconButton, gap: "6px", padding: "0 0 10px", fontSize: "11px", color: "var(--text-dim)" }}>
                     <ArrowLeft style={{ width: "12px", height: "12px" }} /> All outlines
                   </button>
@@ -137,8 +162,25 @@ export default function OutlinePanel({
                 )}
                 <OutlineViewer key={current.id} html={current.content} chapterTitle={chapterTitle} jumpToChapter compact />
               </>
-            ) : outlines.length > 0 ? (
-              outlines.map((o) => (
+            ) : sources > 0 ? (
+              <>
+              {hasRecords && (
+                <button onClick={() => onSelect(OUTLINE_RECORDS)}
+                  style={{ display: "flex", gap: "10px", width: "100%", textAlign: "left", padding: "9px 4px", background: "transparent", border: "none", cursor: "pointer" }}
+                  onMouseEnter={(e) => { (e.currentTarget as HTMLElement).style.background = "var(--bg-elevated)"; }}
+                  onMouseLeave={(e) => { (e.currentTarget as HTMLElement).style.background = "transparent"; }}>
+                  <LayoutList style={{ width: "13px", height: "13px", marginTop: "2px", flexShrink: 0, color: "var(--gold-primary)" }} />
+                  <span style={{ flex: 1, minWidth: 0 }}>
+                    <span style={{ display: "block", fontSize: "13px", fontFamily: "var(--font-dm-sans)", fontWeight: 600, color: "var(--text-primary)" }}>
+                      Outline records
+                    </span>
+                    <span style={{ ...small, display: "block" }}>
+                      {records.length} {records.length === 1 ? "record" : "records"} from the Story Bible
+                    </span>
+                  </span>
+                </button>
+              )}
+              {outlines.map((o) => (
                 <button key={o.id} onClick={() => onSelect(o.id)}
                   style={{ display: "flex", gap: "10px", width: "100%", textAlign: "left", padding: "9px 4px", background: "transparent", border: "none", borderTop: "1px solid var(--border-subtle)", cursor: "pointer" }}
                   onMouseEnter={(e) => { (e.currentTarget as HTMLElement).style.background = "var(--bg-elevated)"; }}
@@ -153,13 +195,14 @@ export default function OutlinePanel({
                     </span>
                   </span>
                 </button>
-              ))
+              ))}
+              </>
             ) : (
               <div style={{ textAlign: "center", padding: "2.5rem 0.5rem" }}>
                 <ListTree style={{ width: "28px", height: "28px", color: "var(--gold-primary)", opacity: 0.35, margin: "0 auto 12px" }} />
                 <p style={{ fontSize: "12.5px", color: "var(--text-muted)", lineHeight: 1.6, margin: "0 0 14px" }}>
-                  {api.loaded
-                    ? "Upload your outline from Word to keep it beside your manuscript. It's saved in the Story Bible."
+                  {api.loaded && recordsLoaded
+                    ? "No outline yet. Add outline records in the Story Bible (or start from a template there), or upload your outline from Word to keep it beside your manuscript."
                     : "Loading…"}
                 </p>
                 {!readOnly && api.loaded && (
@@ -168,6 +211,13 @@ export default function OutlinePanel({
                     {uploading ? <Loader2 className="animate-spin" style={{ width: "13px", height: "13px" }} /> : <FileUp style={{ width: "13px", height: "13px" }} />}
                     {uploading ? "Uploading…" : "Upload outline (.docx)"}
                   </button>
+                )}
+                {api.loaded && recordsLoaded && (
+                  <p style={{ margin: "12px 0 0" }}>
+                    <Link href={`/bible/${documentId}?tab=outline`} style={{ fontSize: "12px", fontFamily: "var(--font-inter)", color: "var(--gold-primary)" }}>
+                      Open the outline in the Story Bible
+                    </Link>
+                  </p>
                 )}
               </div>
             )}

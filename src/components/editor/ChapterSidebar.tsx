@@ -4,7 +4,7 @@ import { useRef, useState } from "react";
 import Link from "next/link";
 import {
   ChevronDown, ChevronRight, ChevronsLeft, ChevronsRight, GripVertical,
-  Plus, Trash2, Users, MapPin, Sparkles, BookMarked, FileText, FileUp, Loader2, Globe, NotebookPen, ListTree,
+  Plus, Trash2, Users, MapPin, Sparkles, BookMarked, FileText, FileUp, Loader2, Globe, NotebookPen, ListTree, LayoutList,
 } from "lucide-react";
 import {
   buildChapterTree, moveChapter,
@@ -15,6 +15,7 @@ import NewElementMenu from "@/components/editor/NewElementMenu";
 import type { Peer } from "@/hooks/useBookChannel";
 import { byRecent, type Note, type NoteKind } from "@/lib/notes";
 import type { OutlineDoc } from "@/lib/outlineDocs";
+import { OUTLINE_RECORDS } from "@/lib/outlineRecords";
 
 interface ChapterSidebarProps {
   documentId: string;
@@ -42,7 +43,9 @@ interface ChapterSidebarProps {
   onCreateNote: (kind: NoteKind) => void;
   /** Outlines uploaded to the Story Bible. */
   outlines: OutlineDoc[];
-  /** Show an outline in the right sidebar (or the list, for null). */
+  /** How many outline records the Story Bible has. */
+  outlineRecordCount: number;
+  /** Show an outline in the right sidebar (an uploaded outline's id, OUTLINE_RECORDS, or null for the list). */
   onOpenOutline: (id: string | null) => void;
   /** Upload a .docx outline to the Story Bible and show it. */
   onUploadOutline: (file: File) => Promise<void>;
@@ -65,7 +68,7 @@ export default function ChapterSidebar({
   documentId, chapters, activeChapterId, collapsed, onToggleCollapsed,
   onSelect, onAdd, onRename, onDelete, onMove,
   elements, onOpenElement, onCreateElement, onImport, canEditStructure, peers,
-  notes, onOpenNote, onCreateNote, outlines, onOpenOutline, onUploadOutline,
+  notes, onOpenNote, onCreateNote, outlines, outlineRecordCount, onOpenOutline, onUploadOutline,
 }: ChapterSidebarProps) {
   const [noteMenuOpen, setNoteMenuOpen] = useState(false);
   const importRef = useRef<HTMLInputElement>(null);
@@ -348,7 +351,7 @@ export default function ChapterSidebar({
           })}
         </div>
 
-        {/* Outline (uploaded to the Story Bible) */}
+        {/* Outline: the Story Bible's outline records, and outlines uploaded to it */}
         <div style={{ borderTop: "1px solid var(--border-color)", padding: "10px 0" }}>
           <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "0 8px 6px 12px" }}>
             <button onClick={() => onOpenOutline(null)} style={{ ...iconButton, padding: 0 }} title="Open the outline">
@@ -383,7 +386,17 @@ export default function ChapterSidebar({
               </Link>
             </div>
           </div>
-          {outlines.length === 0 ? (
+          {outlineRecordCount > 0 && (
+            <button onClick={() => onOpenOutline(OUTLINE_RECORDS)} title="Show the Story Bible's outline records"
+              style={{ ...iconButton, width: "100%", justifyContent: "flex-start", gap: "8px", padding: "3px 12px 3px 16px" }}>
+              <LayoutList style={{ width: "11px", height: "11px", flexShrink: 0 }} />
+              <span style={{ flex: 1, minWidth: 0, textAlign: "left", fontSize: "11.5px", fontFamily: "var(--font-inter)", color: "var(--text-muted)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                Outline records
+              </span>
+              <span style={{ fontSize: "10.5px", fontFamily: "var(--font-inter)", color: "var(--text-dim)" }}>{outlineRecordCount}</span>
+            </button>
+          )}
+          {outlines.length === 0 && outlineRecordCount > 0 ? null : outlines.length === 0 ? (
             canEditStructure ? (
               <button onClick={() => outlineRef.current?.click()} disabled={uploadingOutline}
                 style={{ ...iconButton, padding: "0 12px", fontSize: "11px", fontFamily: "var(--font-inter)", fontStyle: "italic", textAlign: "left" }}>

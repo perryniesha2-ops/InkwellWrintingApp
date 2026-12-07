@@ -1,14 +1,13 @@
 import { StoryBiblePage } from "@/components/bible/StoryBible";
 
 type PageProps = {
-  params: { id: string } | Promise<{ id: string }>;
+  params: Promise<{ id: string }>;
+  /** ?tab=outline opens that tab; with &record=<id>, that outline record. */
+  searchParams: Promise<{ [key: string]: string | string[] | undefined }>;
 };
 
-async function unwrapParams<T>(p: T | Promise<T>): Promise<T> {
-  return await Promise.resolve(p);
-}
-
-export default async function BiblePage({ params }: PageProps) {
-  const { id } = await unwrapParams(params);
-  return <StoryBiblePage id={id} />;
+export default async function BiblePage({ params, searchParams }: PageProps) {
+  const [{ id }, query] = await Promise.all([params, searchParams]);
+  const one = (v: string | string[] | undefined) => (typeof v === "string" ? v : undefined);
+  return <StoryBiblePage id={id} initialTab={one(query.tab)} initialRecordId={one(query.record)} />;
 }

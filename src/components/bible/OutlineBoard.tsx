@@ -1,50 +1,15 @@
 "use client";
 
 import { useId, useMemo, useRef, useState } from "react";
-import { LayoutList, Lightbulb, Plus, Search } from "lucide-react";
-import { ACTS, actLabel, STATUSES, statusOf, type LinkKind, type RecordStatus } from "@/lib/outlineRecords";
+import { ChevronDown, ChevronRight, LayoutList, Lightbulb, Plus, Search } from "lucide-react";
+import { useCollapsibleGroups } from "@/hooks/useCollapsibleGroups";
+import { ACTS, actLabel, groupByAct, placeLabel, STATUSES, statusOf, type LinkKind, type OutlineSection, type RecordStatus } from "@/lib/outlineRecords";
 import {
   button, cardLabel, cardStyle, cardText, cardTitle, chip, DetailSection, FormField, goldButton, groupHeading, linkButton,
   RecordDialog as RecordDialogShell, single, StatusChip, textarea,
 } from "./RecordDialog";
 
-/** An outline record (a row of outline_sections, camelCase). */
-export interface OutlineSection {
-  id: string;
-  title: string;
-  type?: string | null;
-  orderIndex?: number | null;
-  /** "What happens". */
-  content?: string | null;
-  povCharacter?: string | null;
-  timeline?: string | null;
-  location?: string | null;
-  openingHook?: string | null;
-  closingBeat?: string | null;
-  keyEvents?: string | null;
-  /** The beat guide, for a record made from an outline template. */
-  purpose?: string | null;
-  /** "Scene goal, conflict, and notes". */
-  conflict?: string | null;
-  stakes?: string | null;
-  secretsRevealed?: string | null;
-  emotionalStart?: string | null;
-  emotionalEnd?: string | null;
-  readerFeels?: string | null;
-  pacing?: string | null;
-  themes?: string | null;
-  foreshadowing?: string | null;
-  callbacks?: string | null;
-  craftNotes?: string | null;
-  status?: string | null;
-  act?: number | null;
-  chapterNumber?: number | null;
-  sceneNumber?: number | null;
-  factionId?: string | null;
-  relatedKind?: string | null;
-  relatedId?: string | null;
-  storyImpact?: string | null;
-}
+export { groupByAct, placeLabel, type OutlineSection };
 
 /** A record being edited: a new one has no id yet. */
 export type RecordDraft = Omit<OutlineSection, "id"> & { id?: string };
@@ -65,35 +30,15 @@ const LINK_GROUPS: { kind: LinkKind; label: string }[] = [
   { kind: "note", label: "Notes" },
 ];
 
-const last = Number.MAX_SAFE_INTEGER;
-/** Story order within an act: chapter, then scene, then the order they were added. */
-const byPlace = (a: OutlineSection, b: OutlineSection) =>
-  (a.chapterNumber ?? last) - (b.chapterNumber ?? last) ||
-  (a.sceneNumber ?? last) - (b.sceneNumber ?? last) ||
-  (a.orderIndex ?? 0) - (b.orderIndex ?? 0);
-
-/** Records grouped by act, in story order; records without an act come last. */
-export function groupByAct(records: OutlineSection[]): { act: number | null; label: string; records: OutlineSection[] }[] {
-  const acts = [...new Set(records.map((r) => r.act ?? null))].sort((a, b) => (a ?? last) - (b ?? last));
-  return acts.map((act) => ({
-    act,
-    label: act === null ? "Not placed in an act" : actLabel(act),
-    records: records.filter((r) => (r.act ?? null) === act).sort(byPlace),
-  }));
-}
-
-/** "Chapter 3 · Scene 2", or "" without either. */
-export const placeLabel = (r: OutlineSection) =>
-  [r.chapterNumber != null && `Chapter ${r.chapterNumber}`, r.sceneNumber != null && `Scene ${r.sceneNumber}`].filter(Boolean).join(" · ");
-
 // ── Board ───────────────────────────────────────────────
 
 /**
- * The outline as record cards grouped by act, with search and filters. "Open
- * record" edits a record in a dialog.
+ * The outline as record cards grouped by act, with search and filters. Acts
+ * collapse (and stay as left on this device); searching or picking an act
+ * shows everything that matches. "Open record" edits a record in a dialog.
  */
 export default function OutlineBoard({
-  records, factions, links, characterNames, openId, onOpen, onSave, onDelete, onOpenLink, onOpenTemplates,
+  records, factions, links, characterNames, openId, onOpen, onSave, onDelete, onOpenLink, onOpenTemplates, storageKey,
 }: {
   records: OutlineSection[];
   /** World entries with the category "faction". */
@@ -109,6 +54,8 @@ export default function OutlineBoard({
   onOpenLink: (kind: LinkKind, id: string) => void;
   /** Show the outline templates. */
   onOpenTemplates: () => void;
+  /** Where to remember which acts are collapsed (one per book). */
+  storageKey: string;
 }) {
   const [query, setQuery] = useState("");
   const [faction, setFaction] = useState("all");
@@ -130,6 +77,12 @@ export default function OutlineBoard({
     return words.every((w) => text.includes(w));
   });
   const groups = groupByAct(shown);
+  const actGroups = useCollapsibleGroups(storageKey);
+  const actKey = (a: number | null) => String(a ?? "none");
+  // While searching or showing one act, everything that matches is shown.
+  const allShown = words.length > 0 || act !== "all";
+  const isOpen = (a: number | null) => allShown || actGroups.isOpen(actKey(a), true);
+  const allOpen = groups.every((g) => isOpen(g.act));
   const retiredHidden = status === "active" ? records.filter((r) => statusOf(r.status) === "retired").length : 0;
   const filtered = query || faction !== "all" || status !== "active" || act !== "all";
   const acts = [...new Set([...ACTS, ...records.flatMap((r) => (r.act != null ? [r.act] : []))])].sort((a, b) => a - b);
@@ -187,13 +140,22 @@ export default function OutlineBoard({
           </select>
         </div>
       )}
-      {retiredHidden > 0 && (
-        <p style={{ margin: "0 0 0.5rem", fontSize: "11.5px", fontFamily: "var(--font-inter)", color: "var(--text-dim)" }}>
-          {retiredHidden} retired {retiredHidden === 1 ? "record is" : "records are"} hidden.{" "}
-          <button onClick={() => setStatus("all")} style={linkButton}>
-            Show {retiredHidden === 1 ? "it" : "them"}
-          </button>
-        </p>
+      {(retiredHidden > 0 || (groups.length > 1 && !allShown)) && (
+        <div style={{ display: "flex", alignItems: "baseline", gap: "12px", margin: "0 0 0.5rem", fontSize: "11.5px", fontFamily: "var(--font-inter)", color: "var(--text-dim)" }}>
+          {retiredHidden > 0 && (
+            <p style={{ margin: 0 }}>
+              {retiredHidden} retired {retiredHidden === 1 ? "record is" : "records are"} hidden.{" "}
+              <button onClick={() => setStatus("all")} style={linkButton}>
+                Show {retiredHidden === 1 ? "it" : "them"}
+              </button>
+            </p>
+          )}
+          {groups.length > 1 && !allShown && (
+            <button onClick={() => actGroups.setOpen(groups.map((g) => actKey(g.act)), !allOpen)} style={{ ...linkButton, marginLeft: "auto" }}>
+              {allOpen ? "Collapse all acts" : "Expand all acts"}
+            </button>
+          )}
+        </div>
       )}
 
       {records.length === 0 && (
@@ -219,10 +181,26 @@ export default function OutlineBoard({
         </div>
       )}
 
-      {groups.map((g) => (
-        <section key={g.act ?? "none"} aria-label={g.label}>
-          <h3 style={groupHeading}>{g.label}</h3>
-          {g.records.map((r) => (
+      {groups.map((g) => {
+        const expanded = isOpen(g.act);
+        const Chevron = expanded ? ChevronDown : ChevronRight;
+        return (
+        <section key={actKey(g.act)} aria-label={g.label}>
+          <h3 style={groupHeading}>
+            <button
+              onClick={() => actGroups.setOpen([actKey(g.act)], !expanded)}
+              aria-expanded={expanded}
+              disabled={allShown}
+              title={allShown ? undefined : expanded ? `Collapse ${g.label}` : `Expand ${g.label}`}
+              style={{ display: "flex", alignItems: "center", gap: "10px", width: "100%", padding: 0, background: "none", border: "none", font: "inherit", color: "inherit", textAlign: "left", cursor: allShown ? "default" : "pointer" }}>
+              <Chevron aria-hidden style={{ width: "20px", height: "20px", flexShrink: 0, color: "var(--text-dim)", opacity: allShown ? 0.4 : 1 }} />
+              <span>{g.label}</span>
+              <span style={{ fontFamily: "var(--font-inter)", fontWeight: 400, fontSize: "13px", color: "var(--text-dim)", alignSelf: "flex-end", marginBottom: "6px" }}>
+                {g.records.length} {g.records.length === 1 ? "record" : "records"}
+              </span>
+            </button>
+          </h3>
+          {expanded && g.records.map((r) => (
             <RecordCard
               key={r.id}
               record={r}
@@ -233,7 +211,8 @@ export default function OutlineBoard({
             />
           ))}
         </section>
-      ))}
+        );
+      })}
 
       {openId && (openId === "new" || open) && (
         <RecordDialog

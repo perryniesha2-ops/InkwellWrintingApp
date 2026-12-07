@@ -23,6 +23,18 @@ function columns(body: Record<string, unknown>): Record<string, unknown> {
   };
 }
 
+/** The Story Bible's outline records, in the order they were added: { records }. */
+export async function GET(_req: Request, { params }: RouteParams) {
+  const supabase = await createServerClient();
+  const { data: { user } } = await supabase.auth.getUser();
+  if (!user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+
+  const { id: bibleId } = await params;
+  const { data, error } = await supabase.from("outline_sections").select("*").eq("bible_id", bibleId).order("order_index");
+  if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+  return NextResponse.json({ records: data ?? [] });
+}
+
 /**
  * Add an outline record. Body: its fields in camelCase (title, status, act,
  * content, …); returns the row. Or add several (from an outline template):

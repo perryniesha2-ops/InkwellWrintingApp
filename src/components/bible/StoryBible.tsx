@@ -312,20 +312,27 @@ function ActionBar({
 
 // ── Main component ─────────────────────────────────────
 
+type BibleTab = "characters" | "outline" | "world" | "notes" | "timeline";
+const BIBLE_TABS: BibleTab[] = ["characters", "outline", "world", "notes", "timeline"];
+
 interface StoryBiblePageProps {
   id: string;
+  /** The tab to start on (from ?tab=). */
+  initialTab?: string;
+  /** An outline record to open (from ?record=). */
+  initialRecordId?: string;
 }
 
-export function StoryBiblePage({ id }: StoryBiblePageProps) {
+export function StoryBiblePage({ id, initialTab, initialRecordId }: StoryBiblePageProps) {
   const { user } = useUser();
   const router = useRouter();
 
   const [bible, setBible] = useState<StoryBible | null>(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
-  const [activeTab, setActiveTab] = useState<
-    "characters" | "outline" | "world" | "notes" | "timeline"
-  >("characters");
+  const [activeTab, setActiveTab] = useState<BibleTab>(() =>
+    initialRecordId ? "outline" : BIBLE_TABS.find((t) => t === initialTab) ?? "characters",
+  );
 
   const [characters, setCharacters] = useState<Character[]>([]);
   // The character open in its dialog: an id, "new", or null.
@@ -337,7 +344,7 @@ export function StoryBiblePage({ id }: StoryBiblePageProps) {
   const [activeOutlineId, setActiveOutlineId] = useState<string | null>(null);
   const [outlineNotice, setOutlineNotice] = useState<OutlineNotice>(null);
   // The outline record open in its dialog: an id, "new", or null.
-  const [openRecordId, setOpenRecordId] = useState<string | null>(null);
+  const [openRecordId, setOpenRecordId] = useState<string | null>(initialRecordId ?? null);
   const [templatesOpen, setTemplatesOpen] = useState(false);
 
   const [worldEntries, setWorldEntries] = useState<WorldEntry[]>([]);
@@ -1624,6 +1631,7 @@ const deleteTimelineEvent = async (eventId: string) => {
               onDelete={deleteRecord}
               onOpenLink={openLinked}
               onOpenTemplates={() => setTemplatesOpen(true)}
+              storageKey={`prosr-outline-acts:board:${id}`}
             />
           )}
           {templatesOpen && (
