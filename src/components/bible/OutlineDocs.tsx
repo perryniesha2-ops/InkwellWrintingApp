@@ -1,10 +1,13 @@
 "use client";
 
-import { useRef, useState } from "react";
-import { FileUp, ListTree, Loader2, RefreshCw, Trash2 } from "lucide-react";
+import { useMemo, useRef, useState } from "react";
+import { FileUp, LayoutList, ListTree, Loader2, RefreshCw, Trash2 } from "lucide-react";
 import OutlineViewer from "@/components/outline/OutlineViewer";
 import { timeAgo } from "@/components/editor/NotesPanel";
-import type { OutlineDoc } from "@/lib/outlineDocs";
+import { sanitizeOutlineHtml, type OutlineDoc } from "@/lib/outlineDocs";
+import { parseOutlineRecords } from "@/lib/outlineRecordImport";
+import { docBlocks } from "@/lib/timelineImport";
+import type { RecordImportDraft } from "./OutlineRecordImport";
 import type { OutlineDocsApi } from "@/hooks/useOutlineDocs";
 
 const DOCX_ACCEPT = ".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document,.doc";
@@ -115,19 +118,30 @@ const button: React.CSSProperties = {
 
 /** One uploaded outline, full width, with rename, replace and delete. */
 export function OutlineDocDetail({
-  outline, api, notice, onNotice, onDeleted,
+  outline, api, notice, onNotice, onDeleted, characterNames, onMakeRecords,
 }: {
   outline: OutlineDoc;
   api: OutlineDocsApi;
   notice: OutlineNotice;
   onNotice: (notice: OutlineNotice) => void;
   onDeleted: () => void;
+  /** Story Bible character names, to tell a chapter's point of view from its title. */
+  characterNames: string[];
+  /** Review the outline's chapters as outline records. */
+  onMakeRecords: (draft: RecordImportDraft) => void;
 }) {
   const fileRef = useRef<HTMLInputElement>(null);
   const [title, setTitle] = useState(outline.title);
   const [busy, setBusy] = useState<"replace" | "delete" | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Chapters in the outline ("Chapter 1 · Sanai" and its beats), which can become outline records. Browser only.
+  // (This page only renders in the browser, once the outlines have loaded.)
+  const names = characterNames.join("\n");
+  const chapters = useMemo<RecordImportDraft | null>(() => {
+    const { records, skipped } = parseOutlineRecords(docBlocks(sanitizeOutlineHtml(outline.content)), names ? names.split("\n") : []);
+    return records.length ? { outlineTitle: outline.title, records, skipped } : null;
+  }, [outline.content, outline.title, names]);
 
   const run = async (kind: "replace" | "delete", action: () => Promise<void>) => {
     setBusy(kind);
@@ -210,6 +224,19 @@ export function OutlineDocDetail({
         <p role="alert" style={{ margin: "0 0 1rem", padding: "8px 12px", fontSize: "12.5px", fontFamily: "var(--font-inter)", color: "#f87171", background: "rgba(239,68,68,0.08)", border: "1px solid rgba(239,68,68,0.2)" }}>
           {error}
         </p>
+      )}
+      {chapters && (
+        <div role="status" style={{ display: "flex", alignItems: "center", gap: "12px", margin: "0 0 1rem", padding: "10px 12px", background: "var(--gold-subtle)", border: "1px solid var(--gold-border)" }}>
+          <LayoutList aria-hidden style={{ width: "15px", height: "15px", color: "var(--gold-primary)", flexShrink: 0 }} />
+          <p style={{ flex: 1, margin: 0, fontSize: "12.5px", fontFamily: "var(--font-inter)", color: "var(--text-secondary)", lineHeight: 1.5 }}>
+            This outline has {chapters.records.length} chapter{chapters.records.length === 1 ? "" : "s"}. Add {chapters.records.length === 1 ? "it" : "them"} to the outline as records, one per chapter, to track and filter by act.
+          </p>
+          <button
+            onClick={() => onMakeRecords(chapters)}
+            style={{ ...button, flexShrink: 0, background: "var(--gold-primary)", borderColor: "var(--gold-primary)", color: "var(--bg-primary)" }}>
+            Review and add
+          </button>
+        </div>
       )}
       {notice?.id === outline.id && (
         <p role="status" style={{ margin: "0 0 1rem", padding: "8px 12px", fontSize: "12.5px", fontFamily: "var(--font-inter)", color: "var(--text-secondary)", background: "var(--gold-subtle)", border: "1px solid var(--gold-border)" }}>

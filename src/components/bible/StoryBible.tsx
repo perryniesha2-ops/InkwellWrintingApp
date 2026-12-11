@@ -28,6 +28,8 @@ import { OutlineDocDetail, OutlineDocList, type OutlineNotice } from "@/componen
 import OutlineBoard, { groupByAct, placeLabel, type LinkTarget, type OutlineSection, type RecordDraft } from "@/components/bible/OutlineBoard";
 import { statusOf, type LinkKind } from "@/lib/outlineRecords";
 import TemplateGallery from "@/components/bible/TemplateGallery";
+import { OutlineRecordImportPreview, type RecordImportDraft } from "@/components/bible/OutlineRecordImport";
+import type { ImportedRecord } from "@/lib/outlineRecordImport";
 import { templateRecords, type OutlineTemplate } from "@/lib/outlineTemplates";
 import { notifyBookTreeChanged } from "@/hooks/useBookChannel";
 import { useOutlineDocs } from "@/hooks/useOutlineDocs";
@@ -346,6 +348,13 @@ export function StoryBiblePage({ id, initialTab, initialRecordId }: StoryBiblePa
   // The outline record open in its dialog: an id, "new", or null.
   const [openRecordId, setOpenRecordId] = useState<string | null>(initialRecordId ?? null);
   const [templatesOpen, setTemplatesOpen] = useState(false);
+  // An uploaded outline's chapters, being reviewed before they're added as records.
+  const [recordImport, setRecordImport] = useState<RecordImportDraft | null>(null);
+  // Open an uploaded outline (or, with null, the outline records), closing any chapter review.
+  const showOutline = (outlineId: string | null) => {
+    setRecordImport(null);
+    setActiveOutlineId(outlineId);
+  };
 
   const [worldEntries, setWorldEntries] = useState<WorldEntry[]>([]);
   const [activeWorld, setActiveWorld] = useState<WorldEntry | null>(null);
@@ -551,6 +560,33 @@ const [activeEvent, setActiveEvent] = useState<TimelineEvent | null>(null);
     if (!res.ok || !data.records) throw new Error(data.error ?? "The template couldn't be added. Please try again.");
     const added = data.records.map((r) => camelize<OutlineSection>(r));
     setOutlineSections((prev) => [...prev, ...added]);
+    setActiveOutlineId(null);
+  };
+
+  // An uploaded outline's chapters as records, each in its act, with its beats under What happens.
+  const addImportedRecords = async (records: ImportedRecord[]) => {
+    const start = outlineSections.reduce((n, r) => Math.max(n, (r.orderIndex ?? 0) + 1), 0);
+    const res = await fetch(`/api/bible/${bible?.id}/outline`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        records: records.map((r, i) => ({
+          title: r.title.trim() || (r.chapterNumber != null ? `Chapter ${r.chapterNumber}` : "Untitled record"),
+          act: r.act,
+          chapterNumber: r.chapterNumber,
+          povCharacter: r.povCharacter,
+          content: r.content,
+          status: "tentative",
+          type: "chapter",
+          orderIndex: start + i,
+        })),
+      }),
+    });
+    const data = (await res.json().catch(() => ({}))) as { records?: unknown[]; error?: string };
+    if (!res.ok || !data.records) throw new Error(data.error ?? "The records couldn't be added. Please try again.");
+    const added = data.records.map((r) => camelize<OutlineSection>(r));
+    setOutlineSections((prev) => [...prev, ...added]);
+    setRecordImport(null);
     setActiveOutlineId(null);
   };
 
@@ -1151,7 +1187,7 @@ const deleteTimelineEvent = async (eventId: string) => {
             {(() => {
               const addFns: Record<string, () => void> = {
                 characters: () => { setCharacterDraft(null); setOpenCharacterId("new"); },
-                outline: () => { setActiveOutlineId(null); setOpenRecordId("new"); },
+                outline: () => { showOutline(null); setOpenRecordId("new"); },
                 world: () => void addWorldEntry(),
                 timeline:   () => void addTimelineEvent(),
                 notes: () => void addNote(),
@@ -1308,11 +1344,11 @@ const deleteTimelineEvent = async (eventId: string) => {
                 api={outlineDocs}
                 chapterCount={outlineSections.length}
                 activeId={activeOutline?.id ?? null}
-                onOpen={(outlineId) => { setOpenRecordId(null); setActiveOutlineId(outlineId); }}
+                onOpen={(outlineId) => { setOpenRecordId(null); showOutline(outlineId); }}
                 onUploaded={(outline, warnings) => {
                   setOutlineNotice(warnings.length ? { id: outline.id, warnings } : null);
                   setOpenRecordId(null);
-                  setActiveOutlineId(outline.id);
+                  showOutline(outline.id);
                 }}
               />
             )}
@@ -1321,7 +1357,7 @@ const deleteTimelineEvent = async (eventId: string) => {
             {activeTab === "outline" && outlineSections.length > 0 && (
               <div style={{ paddingBottom: "8px" }}>
                 <button
-                  onClick={() => { setActiveOutlineId(null); setOpenRecordId(null); }}
+                  onClick={() => { showOutline(null); setOpenRecordId(null); }}
                   style={{
                     width: "100%", display: "flex", alignItems: "center", gap: "8px", padding: "9px 16px", textAlign: "left", cursor: "pointer",
                     background: activeOutline ? "transparent" : "var(--gold-subtle)", border: "none",
@@ -1342,7 +1378,7 @@ const deleteTimelineEvent = async (eventId: string) => {
                       return (
                         <button
                           key={r.id}
-                          onClick={() => { setActiveOutlineId(null); setOpenRecordId(r.id); }}
+                          onClick={() => { showOutline(null); setOpenRecordId(r.id); }}
                           title={retired ? "Retired" : undefined}
                           style={{
                             width: "100%", display: "block", padding: "6px 16px 6px 18px", textAlign: "left", cursor: "pointer",
@@ -1607,7 +1643,15 @@ const deleteTimelineEvent = async (eventId: string) => {
           )}
 
           {/* Uploaded outline */}
-          {activeTab === "outline" && activeOutline && (
+          {activeTab === "outline" && activeOutline && recordImport && (
+            <OutlineRecordImportPreview
+              draft={recordImport}
+              existing={outlineSections}
+              onCancel={() => setRecordImport(null)}
+              onAdd={addImportedRecords}
+            />
+          )}
+          {activeTab === "outline" && activeOutline && !recordImport && (
             <OutlineDocDetail
               key={activeOutline.id}
               outline={activeOutline}
@@ -1615,6 +1659,8 @@ const deleteTimelineEvent = async (eventId: string) => {
               notice={outlineNotice}
               onNotice={setOutlineNotice}
               onDeleted={() => setActiveOutlineId(null)}
+              characterNames={characters.map((c) => c.name).filter(Boolean)}
+              onMakeRecords={setRecordImport}
             />
           )}
 
