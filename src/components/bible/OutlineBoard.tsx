@@ -1,8 +1,9 @@
 "use client";
 
 import { useId, useMemo, useRef, useState } from "react";
-import { ChevronDown, ChevronRight, LayoutList, Lightbulb, Plus, Search } from "lucide-react";
+import { Check, ChevronDown, ChevronRight, LayoutList, Lightbulb, Plus, Search } from "lucide-react";
 import { useCollapsibleGroups } from "@/hooks/useCollapsibleGroups";
+import SelectBar from "./TimelineSelectBar";
 import { ACTS, actLabel, groupByAct, placeLabel, STATUSES, statusOf, type LinkKind, type OutlineSection, type RecordStatus } from "@/lib/outlineRecords";
 import {
   button, cardLabel, cardStyle, cardText, cardTitle, chip, DetailSection, FormField, goldButton, groupHeading, linkButton,
@@ -38,7 +39,7 @@ const LINK_GROUPS: { kind: LinkKind; label: string }[] = [
  * shows everything that matches. "Open record" edits a record in a dialog.
  */
 export default function OutlineBoard({
-  records, factions, links, characterNames, openId, onOpen, onSave, onDelete, onOpenLink, onOpenTemplates, storageKey,
+  records, factions, links, characterNames, openId, onOpen, onSave, onDelete, onDeleteMany, onOpenLink, onOpenTemplates, storageKey,
 }: {
   records: OutlineSection[];
   /** World entries with the category "faction". */
@@ -51,6 +52,8 @@ export default function OutlineBoard({
   /** Add or update a record. Throws an Error with a message to show. */
   onSave: (draft: RecordDraft) => Promise<void>;
   onDelete: (id: string) => Promise<void>;
+  /** Delete several records; resolves to the ids deleted. Throws an Error with a message to show. */
+  onDeleteMany: (ids: string[]) => Promise<string[]>;
   onOpenLink: (kind: LinkKind, id: string) => void;
   /** Show the outline templates. */
   onOpenTemplates: () => void;
@@ -98,6 +101,46 @@ export default function OutlineBoard({
 
   const select: React.CSSProperties = { ...single, width: "auto", minWidth: "150px", cursor: "pointer" };
 
+  // Selecting records to delete several at once. Only records the filters
+  // show count: a record hidden by a filter is never deleted with the rest.
+  const [selecting, setSelecting] = useState(false);
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
+  const lastSelected = useRef<string | null>(null);
+  const ordered = groups.flatMap((g) => g.records);
+  const selectedShown = ordered.filter((r) => selectedIds.has(r.id));
+
+  const toggleSelected = (id: string, range: boolean) => {
+    const next = new Set(selectedIds);
+    const from = lastSelected.current ? ordered.findIndex((r) => r.id === lastSelected.current) : -1;
+    const to = ordered.findIndex((r) => r.id === id);
+    if (range && from >= 0 && to >= 0) {
+      const add = !selectedIds.has(id);
+      for (let k = Math.min(from, to); k <= Math.max(from, to); k++) {
+        if (add) next.add(ordered[k].id);
+        else next.delete(ordered[k].id);
+      }
+    } else if (next.has(id)) next.delete(id);
+    else next.add(id);
+    lastSelected.current = id;
+    setSelectedIds(next);
+  };
+
+  const stopSelecting = () => {
+    setSelecting(false);
+    setSelectedIds(new Set());
+    lastSelected.current = null;
+  };
+
+  const deleteSelected = async () => {
+    const ids = selectedShown.map((r) => r.id);
+    const deleted = new Set(await onDeleteMany(ids));
+    if (deleted.size < ids.length) {
+      setSelectedIds(new Set(ids.filter((id) => !deleted.has(id))));
+      throw new Error(`${ids.length - deleted.size} of the records couldn't be deleted. You may not have permission to change them.`);
+    }
+    stopSelecting();
+  };
+
   return (
     <div style={{ maxWidth: "980px", margin: "0 auto", padding: "2rem 2rem 3rem" }}>
       <div style={{ display: "flex", alignItems: "baseline", gap: "12px", marginBottom: "1rem" }}>
@@ -138,6 +181,20 @@ export default function OutlineBoard({
             {acts.map((a) => <option key={a} value={String(a)}>{actLabel(a)}</option>)}
             <option value="none">Not placed in an act</option>
           </select>
+        </div>
+      )}
+      {shown.length > 0 && (
+        <div style={{ margin: "0 -10px 0.5rem -16px" }}>
+          <SelectBar
+            noun="record"
+            total={shown.length}
+            selecting={selecting}
+            selectedCount={selectedShown.length}
+            onStart={() => setSelecting(true)}
+            onDone={stopSelecting}
+            onSelectAll={(all) => setSelectedIds(all ? new Set(shown.map((r) => r.id)) : new Set())}
+            onDelete={deleteSelected}
+          />
         </div>
       )}
       {(retiredHidden > 0 || (groups.length > 1 && !allShown)) && (
@@ -208,6 +265,9 @@ export default function OutlineBoard({
               link={linkFor(r)}
               onOpen={() => onOpen(r.id)}
               onOpenLink={onOpenLink}
+              selecting={selecting}
+              selected={selectedIds.has(r.id)}
+              onToggle={(range) => toggleSelected(r.id, range)}
             />
           ))}
         </section>
@@ -230,25 +290,56 @@ export default function OutlineBoard({
   );
 }
 
-function RecordCard({ record: r, faction, link, onOpen, onOpenLink }: {
+function RecordCard({ record: r, faction, link, onOpen, onOpenLink, selecting, selected, onToggle }: {
   record: OutlineSection;
   faction?: string;
   link?: LinkTarget;
   onOpen: () => void;
   onOpenLink: (kind: LinkKind, id: string) => void;
+  selecting: boolean;
+  selected: boolean;
+  /** Select or unselect it; with range, everything since the last one clicked. */
+  onToggle: (range: boolean) => void;
 }) {
   const retired = statusOf(r.status) === "retired";
   const place = placeLabel(r);
+  const title = r.title || "Untitled record";
   return (
-    <article aria-label={r.title || "Untitled record"} style={cardStyle(retired)}>
-      <div style={{ display: "flex", flexWrap: "wrap", gap: "6px", marginBottom: "10px" }}>
+    <article
+      aria-label={title}
+      onClick={selecting ? (e) => onToggle(e.shiftKey) : undefined}
+      style={{
+        ...cardStyle(retired),
+        ...(selecting && {
+          cursor: "pointer",
+          userSelect: "none",
+          outline: selected ? "2px solid var(--gold-primary)" : undefined,
+          outlineOffset: "-2px",
+          background: selected ? "var(--gold-subtle)" : cardStyle(retired).background,
+        }),
+      }}>
+      <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: "6px", marginBottom: "10px" }}>
+        {selecting && (
+          <button
+            role="checkbox"
+            aria-checked={selected}
+            aria-label={`Select “${title}”`}
+            onClick={(e) => { e.stopPropagation(); onToggle(e.shiftKey); }}
+            style={{
+              display: "inline-flex", alignItems: "center", justifyContent: "center", width: "16px", height: "16px", padding: 0, marginRight: "4px", cursor: "pointer",
+              border: `1px solid ${selected ? "var(--gold-primary)" : "var(--border-color)"}`,
+              background: selected ? "var(--gold-primary)" : "var(--bg-primary)",
+            }}>
+            {selected && <Check style={{ width: "11px", height: "11px", color: "var(--bg-primary)" }} />}
+          </button>
+        )}
         <StatusChip status={r.status} />
         {faction && <span style={chip}>{faction}</span>}
         {r.act != null && <span style={chip}>{actLabel(r.act)}</span>}
         {place && <span style={chip}>{place}</span>}
         {r.povCharacter?.trim() && <span style={chip}>POV · {r.povCharacter.trim()}</span>}
       </div>
-      <h4 style={cardTitle(retired)}>{r.title || "Untitled record"}</h4>
+      <h4 style={cardTitle(retired)}>{title}</h4>
       {r.content?.trim() ? (
         <p style={cardText(4)}>{r.content.trim()}</p>
       ) : r.purpose?.trim() && (
@@ -260,7 +351,7 @@ function RecordCard({ record: r, faction, link, onOpen, onOpenLink }: {
           <p style={cardText(3)}>{r.storyImpact.trim()}</p>
         </>
       )}
-      {link && (
+      {link && !selecting && (
         <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: "8px", marginTop: "16px" }}>
           <span style={chip}>Linked · {link.label}</span>
           <button onClick={() => onOpenLink(link.kind, link.id)} title={`Go to “${link.name}”`} style={{ ...button, borderRadius: "8px" }}>
@@ -268,7 +359,9 @@ function RecordCard({ record: r, faction, link, onOpen, onOpenLink }: {
           </button>
         </div>
       )}
-      <button onClick={onOpen} style={{ ...button, borderRadius: "8px", marginTop: link ? "12px" : "16px" }}>Open record</button>
+      {!selecting && (
+        <button onClick={onOpen} style={{ ...button, borderRadius: "8px", marginTop: link ? "12px" : "16px" }}>Open record</button>
+      )}
     </article>
   );
 }

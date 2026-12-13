@@ -608,6 +608,23 @@ const [activeEvent, setActiveEvent] = useState<TimelineEvent | null>(null);
     setOutlineSections((prev) => prev.filter((s) => s.id !== recordId));
   };
 
+  /** Delete several records in one request; returns the ids deleted. Throws an Error with a message to show. */
+  const deleteRecords = async (ids: string[]) => {
+    const res = await fetch(`/api/bible/${bible?.id}/outline`, {
+      method: "DELETE",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ids }),
+    }).catch(() => {
+      throw new Error("Couldn't reach the server. Check your connection and try again.");
+    });
+    const data = (await res.json().catch(() => ({}))) as { deleted?: string[]; error?: string };
+    if (!res.ok || !data.deleted) throw new Error(data.error ?? "Those records couldn't be deleted. Please try again.");
+    const gone = new Set(data.deleted);
+    setOutlineSections((prev) => prev.filter((s) => !gone.has(s.id)));
+    if (openRecordId && gone.has(openRecordId)) setOpenRecordId(null);
+    return data.deleted;
+  };
+
   // ── World ────────────────────────────────────────────
 
   const addWorldEntry = async () => {
@@ -1675,6 +1692,7 @@ const deleteTimelineEvent = async (eventId: string) => {
               onOpen={setOpenRecordId}
               onSave={saveRecord}
               onDelete={deleteRecord}
+              onDeleteMany={deleteRecords}
               onOpenLink={openLinked}
               onOpenTemplates={() => setTemplatesOpen(true)}
               storageKey={`prosr-outline-acts:board:${id}`}

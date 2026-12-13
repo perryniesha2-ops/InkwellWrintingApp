@@ -71,3 +71,30 @@ export async function POST(req: Request, { params }: RouteParams) {
   if (error) return NextResponse.json({ error: outlineMigrationMessage(error) ?? error.message }, { status: 500 });
   return NextResponse.json(section);
 }
+
+/** Delete several outline records. Body: { ids }; returns { deleted }, the ids actually deleted. */
+export async function DELETE(req: Request, { params }: RouteParams) {
+  const supabase = await createServerClient();
+  const { data: { user } } = await supabase.auth.getUser();
+  if (!user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+
+  const { id: bibleId } = await params;
+  const body = (await req.json().catch(() => ({}))) as { ids?: unknown };
+  const ids = Array.isArray(body.ids) ? body.ids.filter((x): x is string => typeof x === "string").slice(0, 1000) : [];
+  if (!ids.length) return NextResponse.json({ error: "Choose at least one record to delete." }, { status: 400 });
+
+  const { data: deleted, error } = await supabase
+    .from("outline_sections")
+    .delete()
+    .eq("bible_id", bibleId)
+    .in("id", ids)
+    .select("id");
+  if (error) {
+    const denied = error.code === "42501";
+    return NextResponse.json(
+      { error: denied ? "You don't have permission to change this outline." : error.message },
+      { status: denied ? 403 : 500 },
+    );
+  }
+  return NextResponse.json({ deleted: (deleted ?? []).map((r) => r.id as string) });
+}

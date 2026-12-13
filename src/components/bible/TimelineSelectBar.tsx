@@ -12,6 +12,8 @@ interface TimelineSelectBarProps {
   onSelectAll: (all: boolean) => void;
   /** Delete the selected events. Throws an Error with a message to show. */
   onDelete: () => Promise<void>;
+  /** What's being selected, singular: "event" (the default) or "record". */
+  noun?: string;
 }
 
 const small: React.CSSProperties = { fontSize: "11px", fontFamily: "var(--font-inter)" };
@@ -20,12 +22,11 @@ const textButton: React.CSSProperties = {
   background: "none", border: "none", cursor: "pointer", color: "var(--text-muted)", fontWeight: 600,
 };
 
-const plural = (n: number) => `${n} event${n === 1 ? "" : "s"}`;
-
 /** Above the timeline list: "Select", then select all, delete the selected events, or finish. */
 export default function TimelineSelectBar({
-  total, selecting, selectedCount, onStart, onDone, onSelectAll, onDelete,
+  total, selecting, selectedCount, onStart, onDone, onSelectAll, onDelete, noun = "event",
 }: TimelineSelectBarProps) {
+  const plural = (n: number) => `${n} ${noun}${n === 1 ? "" : "s"}`;
   const [confirming, setConfirming] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -34,7 +35,7 @@ export default function TimelineSelectBar({
     return (
       <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "2px 10px 6px 16px" }}>
         <span style={{ ...small, color: "var(--text-dim)" }}>{plural(total)}</span>
-        <button onClick={onStart} title="Choose events to delete several at once" style={textButton}>
+        <button onClick={onStart} title={`Choose ${noun}s to delete several at once`} style={textButton}>
           <CheckSquare style={{ width: "12px", height: "12px" }} /> Select
         </button>
       </div>
@@ -70,7 +71,7 @@ export default function TimelineSelectBar({
               setConfirming(false);
               onSelectAll(e.target.checked);
             }}
-            aria-label="Select all events"
+            aria-label={`Select all ${noun}s`}
           />
           {selectedCount ? `${selectedCount} of ${total} selected` : "Select all"}
         </label>
@@ -79,7 +80,7 @@ export default function TimelineSelectBar({
 
       {selectedCount === 0 ? (
         <p style={{ ...small, color: "var(--text-dim)", margin: "6px 0 0" }}>
-          Click events to select them. Shift-click selects a range.
+          Click {noun}s to select them. Shift-click selects a range.
         </p>
       ) : confirming ? (
         <div role="alertdialog" aria-label="Confirm delete" style={{ marginTop: "8px", padding: "8px 10px", background: "rgba(239,68,68,0.08)", border: "1px solid rgba(239,68,68,0.3)" }}>
