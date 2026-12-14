@@ -69,11 +69,22 @@ export function docBlocks(html: string): DocBlock[] {
       } else if (tag === "BLOCKQUOTE" || tag === "DIV") {
         walk(el);
       } else {
-        const text = clean(el.textContent ?? "");
-        // All in bold: likely a caption or section title typed without a heading style.
-        const boldText = Array.from(el.querySelectorAll("strong, b")).map((b) => b.textContent ?? "").join("");
-        const bold = !!text && clean(boldText).length >= text.length;
-        if (text) blocks.push({ kind: "text", text, listItem: false, bold });
+        // Lines split by soft line breaks (Shift+Enter in Word) are separate lines, each its own block:
+        // otherwise a whole outline typed that way reads as one long paragraph.
+        const lines = el.querySelector("br")
+          ? el.innerHTML.split(/<br\s*\/?>/i).map((part) => {
+              const piece = body.ownerDocument.createElement("div");
+              piece.innerHTML = part;
+              return piece;
+            })
+          : [el];
+        for (const line of lines) {
+          const text = clean(line.textContent ?? "");
+          // All in bold: likely a caption or section title typed without a heading style.
+          const boldText = Array.from(line.querySelectorAll("strong, b")).map((b) => b.textContent ?? "").join("");
+          const bold = !!text && clean(boldText).length >= text.length;
+          if (text) blocks.push({ kind: "text", text, listItem: false, bold });
+        }
       }
     }
   };

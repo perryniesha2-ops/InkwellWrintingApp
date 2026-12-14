@@ -1696,6 +1696,7 @@ const deleteTimelineEvent = async (eventId: string) => {
               onOpenLink={openLinked}
               onOpenTemplates={() => setTemplatesOpen(true)}
               storageKey={`prosr-outline-acts:board:${id}`}
+              storyTitle={docTitle}
             />
           )}
           {templatesOpen && (

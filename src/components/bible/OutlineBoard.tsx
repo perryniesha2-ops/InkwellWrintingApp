@@ -1,9 +1,10 @@
 "use client";
 
 import { useId, useMemo, useRef, useState } from "react";
-import { Check, ChevronDown, ChevronRight, LayoutList, Lightbulb, Plus, Search } from "lucide-react";
+import { Check, ChevronDown, ChevronRight, Download, LayoutList, Lightbulb, Loader2, Plus, Search } from "lucide-react";
 import { useCollapsibleGroups } from "@/hooks/useCollapsibleGroups";
 import SelectBar from "./TimelineSelectBar";
+import { downloadOutlineDocx } from "@/lib/export/outlineDocx";
 import { ACTS, actLabel, groupByAct, placeLabel, STATUSES, statusOf, type LinkKind, type OutlineSection, type RecordStatus } from "@/lib/outlineRecords";
 import {
   button, cardLabel, cardStyle, cardText, cardTitle, chip, DetailSection, FormField, goldButton, groupHeading, linkButton,
@@ -39,7 +40,7 @@ const LINK_GROUPS: { kind: LinkKind; label: string }[] = [
  * shows everything that matches. "Open record" edits a record in a dialog.
  */
 export default function OutlineBoard({
-  records, factions, links, characterNames, openId, onOpen, onSave, onDelete, onDeleteMany, onOpenLink, onOpenTemplates, storageKey,
+  records, factions, links, characterNames, openId, onOpen, onSave, onDelete, onDeleteMany, onOpenLink, onOpenTemplates, storageKey, storyTitle,
 }: {
   records: OutlineSection[];
   /** World entries with the category "faction". */
@@ -59,6 +60,8 @@ export default function OutlineBoard({
   onOpenTemplates: () => void;
   /** Where to remember which acts are collapsed (one per book). */
   storageKey: string;
+  /** The book's title, for the exported outline. */
+  storyTitle: string;
 }) {
   const [query, setQuery] = useState("");
   const [faction, setFaction] = useState("all");
@@ -97,6 +100,22 @@ export default function OutlineBoard({
     act: act !== "all" && act !== "none" ? Number(act) : null,
     factionId: faction !== "all" && faction !== "none" ? faction : null,
     orderIndex: records.reduce((n, r) => Math.max(n, (r.orderIndex ?? 0) + 1), 0),
+  };
+
+  // Export every record (all but retired ones) as a Word document, whatever the filters show.
+  const [exporting, setExporting] = useState(false);
+  const [exportError, setExportError] = useState<string | null>(null);
+  const exportable = records.filter((r) => statusOf(r.status) !== "retired").length;
+  const exportOutline = async () => {
+    setExporting(true);
+    setExportError(null);
+    try {
+      await downloadOutlineDocx(records, storyTitle);
+    } catch (e) {
+      setExportError(e instanceof Error ? e.message : "The outline couldn't be exported.");
+    } finally {
+      setExporting(false);
+    }
   };
 
   const select: React.CSSProperties = { ...single, width: "auto", minWidth: "150px", cursor: "pointer" };
@@ -150,6 +169,18 @@ export default function OutlineBoard({
             {records.length} {records.length === 1 ? "record" : "records"}
           </span>
         </h2>
+        {exportable > 0 && (
+          <button
+            onClick={exportOutline}
+            disabled={exporting}
+            title={`Download all ${exportable} ${exportable === 1 ? "record" : "records"} as a Word document (retired records are left out)`}
+            style={{ ...button, opacity: exporting ? 0.6 : 1 }}>
+            {exporting
+              ? <Loader2 className="animate-spin" style={{ width: "13px", height: "13px" }} />
+              : <Download style={{ width: "13px", height: "13px", color: "var(--gold-primary)" }} />}
+            Export
+          </button>
+        )}
         <button onClick={onOpenTemplates} title="Start from a story structure: Three Act, Save the Cat!, the Hero's Journey…" style={button}>
           <LayoutList style={{ width: "13px", height: "13px", color: "var(--gold-primary)" }} /> Templates
         </button>
@@ -157,6 +188,11 @@ export default function OutlineBoard({
           <Plus style={{ width: "13px", height: "13px" }} /> New record
         </button>
       </div>
+      {exportError && (
+        <p role="alert" style={{ margin: "0 0 0.75rem", fontSize: "12px", fontFamily: "var(--font-inter)", color: "#ef4444" }}>
+          {exportError}
+        </p>
+      )}
 
       {records.length > 0 && (
         <div role="search" style={{ display: "flex", flexWrap: "wrap", gap: "8px", marginBottom: "0.5rem" }}>
