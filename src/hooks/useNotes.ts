@@ -5,9 +5,10 @@ import { createClient } from "@/lib/supabase/client";
 import { useUser } from "@/hooks/useUser";
 import { prepareImage, ImageRejected } from "@/lib/prepareImage";
 import {
-  fromNoteRow, toNoteRow,
+  fileExtension, fromNoteRow, isDocument, isDocumentFile, MAX_DOCUMENT_BYTES, toNoteRow,
   type Note, type NoteAttachment, type NoteKind, type NotePatch, type NoteRow,
 } from "@/lib/notes";
+import { DOCUMENTS_BUCKET, openNoteDocument } from "@/lib/noteDocuments";
 
 // Same bucket as story element photos (see useStoryElements).
 const BUCKET = "world-images";
@@ -101,29 +102,45 @@ export function useNotes(bibleId: string | null, initialRows: NoteRow[] | null) 
   }, [bibleId]);
 
   /**
-   * Upload images to a note. Resolves to an error message for any that
-   * couldn't be added (others still upload), or null if all succeeded.
+   * Upload images and documents to a note. Images become clippings; PDFs,
+   * Word files etc. are attached as documents; anything else is refused.
+   * Resolves to an error message for any that couldn't be added (others
+   * still upload), or null if all succeeded.
    */
-  const addImages = useCallback(async (id: string, files: File[]): Promise<string | null> => {
-    if (!user) return "Sign in to upload images.";
+  const addFiles = useCallback(async (id: string, files: File[]): Promise<string | null> => {
+    if (!user) return "Sign in to upload files.";
     const supabase = createClient();
     const added: NoteAttachment[] = [];
     const problems: string[] = [];
     for (const original of files) {
+      const isImage = original.type.startsWith("image/");
       try {
-        const file = await prepareImage(original);
-        const ext = (file.name.split(".").pop() || "png").toLowerCase().replace(/[^a-z0-9]/g, "") || "png";
-        const path = `${user.id}/notes/${id}/${crypto.randomUUID()}.${ext}`;
-        const { data, error } = await supabase.storage.from(BUCKET).upload(path, file, { cacheControl: "3600", upsert: false, contentType: file.type });
-        if (error) throw new Error(error.message);
-        added.push({
-          url: supabase.storage.from(BUCKET).getPublicUrl(data.path).data.publicUrl,
-          path: data.path,
-          name: original.name || "Screenshot",
-          caption: "",
-        });
+        if (isImage) {
+          const file = await prepareImage(original);
+          const ext = (file.name.split(".").pop() || "png").toLowerCase().replace(/[^a-z0-9]/g, "") || "png";
+          const path = `${user.id}/notes/${id}/${crypto.randomUUID()}.${ext}`;
+          const { data, error } = await supabase.storage.from(BUCKET).upload(path, file, { cacheControl: "3600", upsert: false, contentType: file.type });
+          if (error) throw new Error(error.message);
+          added.push({
+            kind: "image",
+            url: supabase.storage.from(BUCKET).getPublicUrl(data.path).data.publicUrl,
+            path: data.path,
+            name: original.name || "Screenshot",
+            caption: "",
+          });
+        } else {
+          const name = original.name || "Document";
+          if (!isDocumentFile(original)) throw new ImageRejected(`${name} isn't a document or image this note can hold.`);
+          if (original.size > MAX_DOCUMENT_BYTES) throw new ImageRejected(`${name} is larger than 25 MB.`);
+          const path = `${user.id}/notes/${id}/${crypto.randomUUID()}.${fileExtension(name)}`;
+          const { data, error } = await supabase.storage.from(DOCUMENTS_BUCKET).upload(path, original, {
+            upsert: false, contentType: original.type || "application/octet-stream",
+          });
+          if (error) throw new Error(error.message);
+          added.push({ kind: "file", url: "", path: data.path, name, caption: "", size: original.size, type: original.type });
+        }
       } catch (err) {
-        problems.push(err instanceof ImageRejected ? err.message : `${original.name || "An image"} couldn't be uploaded.`);
+        problems.push(err instanceof ImageRejected ? err.message : `${original.name || (isImage ? "An image" : "A file")} couldn't be uploaded.`);
       }
     }
     const note = notesRef.current.find((n) => n.id === id);
@@ -131,13 +148,19 @@ export function useNotes(bibleId: string | null, initialRows: NoteRow[] | null) 
     return problems.length ? problems.join(" ") : null;
   }, [user, update]);
 
-  const removeImage = useCallback((id: string, path: string) => {
+  const removeAttachment = useCallback((id: string, path: string) => {
     const note = notesRef.current.find((n) => n.id === id);
-    if (!note) return;
+    const attachment = note?.attachments.find((a) => a.path === path);
+    if (!note || !attachment) return;
     update(id, { attachments: note.attachments.filter((a) => a.path !== path) });
     // Best-effort cleanup; storage only lets people delete their own uploads.
-    if (user && path.startsWith(`${user.id}/`)) void createClient().storage.from(BUCKET).remove([path]);
+    if (user && path.startsWith(`${user.id}/`)) {
+      void createClient().storage.from(isDocument(attachment) ? DOCUMENTS_BUCKET : BUCKET).remove([path]);
+    }
   }, [user, update]);
+
+  /** Open or download a document (see openNoteDocument). Call straight from a click. */
+  const openDocument = openNoteDocument;
 
   const setCaption = useCallback((id: string, path: string, caption: string) => {
     const note = notesRef.current.find((n) => n.id === id);
@@ -145,7 +168,7 @@ export function useNotes(bibleId: string | null, initialRows: NoteRow[] | null) 
     update(id, { attachments: note.attachments.map((a) => (a.path === path ? { ...a, caption } : a)) });
   }, [update]);
 
-  return { notes, ready: !!bibleId, create, update, remove, addImages, removeImage, setCaption };
+  return { notes, ready: !!bibleId, create, update, remove, addFiles, removeAttachment, openDocument, setCaption };
 }
 
 export type NotesApi = ReturnType<typeof useNotes>;

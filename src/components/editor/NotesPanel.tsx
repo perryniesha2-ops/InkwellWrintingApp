@@ -4,12 +4,16 @@ import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { AnimatePresence, motion } from "framer-motion";
 import {
-  ArrowLeft, ExternalLink, FileText, Globe, ImagePlus, Loader2, Maximize2, NotebookPen, Plus, Quote, Search, Trash2, X,
+  ArrowLeft, Download, ExternalLink, FilePlus, FileText, Globe, ImagePlus, Loader2, Maximize2, NotebookPen, Plus, Quote, Search, Trash2, X,
 } from "lucide-react";
-import { imageFilesFrom } from "@/lib/prepareImage";
+import { filesFrom } from "@/lib/prepareImage";
 import { buildChapterTree, flattenChapterTree, type Chapter } from "@/lib/chapters";
-import { byRecent, safeSourceUrl, sourceHost, type Note, type NoteAttachment, type NoteKind } from "@/lib/notes";
+import {
+  byRecent, DOCUMENT_ACCEPT, fileExtension, formatBytes, isDocument, safeSourceUrl, sourceHost,
+  type Note, type NoteAttachment, type NoteKind,
+} from "@/lib/notes";
 import type { NotesApi } from "@/hooks/useNotes";
+import { canOpenInBrowser } from "@/lib/noteDocuments";
 
 type Filter = "all" | "note" | "research" | "chapter";
 
@@ -48,6 +52,15 @@ export function timeAgo(iso: string | null): string {
   if (s < 86_400) return `${Math.floor(s / 3600)}h ago`;
   if (s < 7 * 86_400) return `${Math.floor(s / 86_400)}d ago`;
   return new Date(iso).toLocaleDateString([], { month: "short", day: "numeric" });
+}
+
+const firstImage = (n: Note) => n.attachments.find((a) => !isDocument(a));
+
+/** " · 3 images · 1 document" for a note's list row (a lone image shows as its thumbnail). */
+function attachmentSummary(n: Note): string {
+  const docs = n.attachments.filter(isDocument).length;
+  const images = n.attachments.length - docs;
+  return (images > 1 ? ` · ${images} images` : "") + (docs ? ` · ${docs} document${docs === 1 ? "" : "s"}` : "");
 }
 
 function KindIcon({ kind, size = 13 }: { kind: NoteKind; size?: number }) {
@@ -101,13 +114,14 @@ function Clippings({ note, api, readOnly, uploading, error, onBrowse }: {
   note: Note; api: NotesApi; readOnly: boolean; uploading: boolean; error: string | null; onBrowse: () => void;
 }) {
   const [viewing, setViewing] = useState<NoteAttachment | null>(null);
-  if (readOnly && note.attachments.length === 0) return null;
+  const images = note.attachments.filter((a) => !isDocument(a));
+  if (readOnly && images.length === 0) return null;
   return (
     <div>
       <label style={label}>Clippings &amp; images</label>
-      {note.attachments.length > 0 && (
+      {images.length > 0 && (
         <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "8px", marginBottom: "8px" }}>
-          {note.attachments.map((a) => (
+          {images.map((a) => (
             <figure key={a.path} style={{ margin: 0, display: "flex", flexDirection: "column", gap: "4px" }}>
               <div className="group" style={{ position: "relative" }}>
                 <button onClick={() => setViewing(a)} title="View full size" style={{ display: "block", width: "100%", padding: 0, border: "1px solid var(--border-color)", background: "var(--bg-primary)", cursor: "zoom-in" }}>
@@ -120,7 +134,7 @@ function Clippings({ note, api, readOnly, uploading, error, onBrowse }: {
                 {!readOnly && (
                   <button
                     title="Remove image"
-                    onClick={() => api.removeImage(note.id, a.path)}
+                    onClick={() => api.removeAttachment(note.id, a.path)}
                     className="opacity-0 group-hover:opacity-100"
                     style={{ position: "absolute", right: "4px", top: "4px", background: "rgba(0,0,0,0.6)", color: "#fff", border: "none", cursor: "pointer", display: "flex", padding: "3px" }}>
                     <X style={{ width: "11px", height: "11px" }} />
@@ -157,20 +171,98 @@ function Clippings({ note, api, readOnly, uploading, error, onBrowse }: {
   );
 }
 
+/** PDFs, Word files and other documents attached to a note. */
+function Documents({ note, api, readOnly, uploading, error, onBrowse }: {
+  note: Note; api: NotesApi; readOnly: boolean; uploading: boolean; error: string | null; onBrowse: () => void;
+}) {
+  const [openError, setOpenError] = useState<string | null>(null);
+  const docs = note.attachments.filter(isDocument);
+  if (readOnly && docs.length === 0) return null;
+  const open = async (a: NoteAttachment, mode: "open" | "download") => {
+    setOpenError(await api.openDocument(a, mode));
+  };
+  return (
+    <div>
+      <label style={label}>Documents</label>
+      {docs.length > 0 && (
+        <div style={{ display: "flex", flexDirection: "column", gap: "6px", marginBottom: "8px" }}>
+          {docs.map((a) => (
+            <div key={a.path} style={{ border: "1px solid var(--border-color)", background: "var(--bg-primary)" }}>
+              <div className="group" style={{ display: "flex", alignItems: "center", gap: "8px", padding: "7px 6px 7px 9px" }}>
+                <span aria-hidden style={{
+                  flexShrink: 0, width: "30px", height: "30px", display: "flex", alignItems: "center", justifyContent: "center",
+                  background: "var(--gold-subtle)", color: "var(--gold-primary)", fontSize: "8.5px", fontWeight: 700,
+                  fontFamily: "var(--font-inter)", letterSpacing: "0.04em", textTransform: "uppercase",
+                }}>
+                  {fileExtension(a.name) || <FileText style={{ width: "13px", height: "13px" }} />}
+                </span>
+                <button onClick={() => void open(a, "open")} title={canOpenInBrowser(a) ? `Open ${a.name}` : `Download ${a.name}`}
+                  style={{ flex: 1, minWidth: 0, textAlign: "left", background: "none", border: "none", padding: 0, cursor: "pointer" }}>
+                  <span style={{ display: "block", fontSize: "12.5px", fontFamily: "var(--font-inter)", fontWeight: 600, color: "var(--text-primary)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                    {a.name}
+                  </span>
+                  <span style={{ display: "block", fontSize: "10.5px", fontFamily: "var(--font-inter)", color: "var(--text-dim)" }}>
+                    {formatBytes(a.size) || "Document"}
+                  </span>
+                </button>
+                <button title="Download" onClick={() => void open(a, "download")} style={iconButton}>
+                  <Download style={{ width: "13px", height: "13px" }} />
+                </button>
+                {!readOnly && (
+                  <button title="Remove document" onClick={() => api.removeAttachment(note.id, a.path)} className="opacity-0 group-hover:opacity-100 focus:opacity-100" style={iconButton}>
+                    <X style={{ width: "13px", height: "13px" }} />
+                  </button>
+                )}
+              </div>
+              {(!readOnly || a.caption) && (
+                <input
+                  value={a.caption}
+                  readOnly={readOnly}
+                  placeholder={readOnly ? "" : "What's in it, pages to read…"}
+                  onChange={(e) => api.setCaption(note.id, a.path, e.target.value)}
+                  style={{ ...inputBase, border: "none", borderTop: "1px solid var(--border-subtle)", padding: "4px 9px", fontSize: "11px" }}
+                />
+              )}
+            </div>
+          ))}
+        </div>
+      )}
+      {!readOnly && (
+        <button
+          onClick={onBrowse}
+          disabled={uploading}
+          style={{
+            width: "100%", display: "flex", alignItems: "center", justifyContent: "center", gap: "8px", padding: "10px",
+            border: "1px dashed var(--border-color)", background: "var(--bg-primary)", color: "var(--text-dim)",
+            cursor: "pointer", fontSize: "12px", fontFamily: "var(--font-inter)", lineHeight: 1.4, textAlign: "center",
+          }}>
+          {uploading ? <Loader2 className="animate-spin" style={{ width: "14px", height: "14px", flexShrink: 0 }} /> : <FilePlus style={{ width: "14px", height: "14px", flexShrink: 0 }} />}
+          {uploading ? "Uploading…" : "Drop a PDF, Word file or other document, or browse"}
+        </button>
+      )}
+      {(error || openError) && <p style={{ margin: "6px 0 0", fontSize: "11px", fontFamily: "var(--font-inter)", color: "#ef4444" }}>{openError ?? error}</p>}
+    </div>
+  );
+}
+
 function NoteDetail({ note, api, chapters, onBack, onGoToChapter, readOnly }: {
   note: Note; api: NotesApi; chapters: Chapter[]; onBack: () => void; onGoToChapter: (id: string) => void; readOnly: boolean;
 }) {
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [uploadError, setUploadError] = useState<string | null>(null);
+  // Which section shows the spinner and any error: documents if the upload had any.
+  const [uploadTarget, setUploadTarget] = useState<"images" | "documents">("images");
   const [dragging, setDragging] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
+  const docFileRef = useRef<HTMLInputElement>(null);
   const titleRef = useRef<HTMLInputElement>(null);
 
   const upload = async (files: File[]) => {
     if (readOnly || files.length === 0) return;
+    setUploadTarget(files.every((f) => f.type.startsWith("image/")) ? "images" : "documents");
     setUploading(true);
-    setUploadError(await api.addImages(note.id, files));
+    setUploadError(await api.addFiles(note.id, files));
     setUploading(false);
   };
   const set = (patch: Parameters<NotesApi["update"]>[1]) => { if (!readOnly) api.update(note.id, patch); };
@@ -187,9 +279,9 @@ function NoteDetail({ note, api, chapters, onBack, onGoToChapter, readOnly }: {
 
   return (
     <div
-      // Paste a screenshot anywhere in the note (text pastes behave normally).
+      // Paste a screenshot or copied file anywhere in the note (text pastes behave normally).
       onPaste={(e) => {
-        const files = imageFilesFrom(e.clipboardData);
+        const files = filesFrom(e.clipboardData);
         if (files.length && !readOnly) {
           e.preventDefault();
           void upload(files);
@@ -199,7 +291,7 @@ function NoteDetail({ note, api, chapters, onBack, onGoToChapter, readOnly }: {
       onDragLeave={(e) => { if (e.currentTarget === e.target) setDragging(false); }}
       onDrop={(e) => {
         setDragging(false);
-        const files = imageFilesFrom(e.dataTransfer);
+        const files = filesFrom(e.dataTransfer);
         if (files.length && !readOnly) {
           e.preventDefault();
           void upload(files);
@@ -210,6 +302,18 @@ function NoteDetail({ note, api, chapters, onBack, onGoToChapter, readOnly }: {
         ref={fileRef}
         type="file"
         accept="image/*"
+        multiple
+        hidden
+        onChange={(e) => {
+          const files = Array.from(e.target.files ?? []);
+          e.target.value = "";
+          void upload(files);
+        }}
+      />
+      <input
+        ref={docFileRef}
+        type="file"
+        accept={DOCUMENT_ACCEPT}
         multiple
         hidden
         onChange={(e) => {
@@ -296,7 +400,13 @@ function NoteDetail({ note, api, chapters, onBack, onGoToChapter, readOnly }: {
         </div>
       </div>
 
-      <Clippings note={note} api={api} readOnly={readOnly} uploading={uploading} error={uploadError} onBrowse={() => fileRef.current?.click()} />
+      <Clippings note={note} api={api} readOnly={readOnly}
+        uploading={uploading && uploadTarget === "images"} error={uploadTarget === "images" ? uploadError : null}
+        onBrowse={() => fileRef.current?.click()} />
+
+      <Documents note={note} api={api} readOnly={readOnly}
+        uploading={uploading && uploadTarget === "documents"} error={uploadTarget === "documents" ? uploadError : null}
+        onBrowse={() => docFileRef.current?.click()} />
 
       <div>
         <label style={label}>{note.kind === "research" ? "Notes & quotes" : "Note"}</label>
@@ -342,6 +452,7 @@ export default function NotesPanel({
   const [clipError, setClipError] = useState<string | null>(null);
   const [listDragging, setListDragging] = useState(false);
   const clipFileRef = useRef<HTMLInputElement>(null);
+  const docFileRef = useRef<HTMLInputElement>(null);
   const selected = api.notes.find((n) => n.id === selectedId) ?? null;
   const chapterTitle = (id: string | null) => chapters.find((c) => c.id === id)?.title;
 
@@ -351,7 +462,7 @@ export default function NotesPanel({
       filter === "all" ? true
       : filter === "chapter" ? !!activeChapterId && n.chapterId === activeChapterId
       : n.kind === filter)
-    .filter((n) => !q || `${n.title} ${n.content} ${n.sourceUrl}`.toLowerCase().includes(q))
+    .filter((n) => !q || `${n.title} ${n.content} ${n.sourceUrl} ${n.attachments.map((a) => `${a.name} ${a.caption}`).join(" ")}`.toLowerCase().includes(q))
     .sort(byRecent);
 
   const createNote = async (kind: NoteKind, extra: { content?: string; title?: string } = {}) => {
@@ -360,19 +471,24 @@ export default function NotesPanel({
     if (note) onSelect(note.id);
   };
 
-  // Images pasted/dropped on the list become a new research "clipping".
+  // Images or documents pasted/dropped on the list become a new research note:
+  // a "clipping" for images, named after the file for a single document.
   const createClipping = async (files: File[]) => {
     if (readOnly || files.length === 0) return;
     setClipping(true);
     setClipError(null);
     const date = new Date().toLocaleDateString([], { month: "short", day: "numeric", year: "numeric" });
-    const note = await api.create({ kind: "research", title: `Clipping · ${date}`, chapterId: filter === "chapter" ? activeChapterId : null });
+    const docs = files.filter((f) => !f.type.startsWith("image/"));
+    const title = docs.length === 1 && docs.length === files.length
+      ? (docs[0].name.replace(/\.[^.]+$/, "").trim() || "Document").slice(0, 120)
+      : docs.length === files.length ? `Documents · ${date}` : `Clipping · ${date}`;
+    const note = await api.create({ kind: "research", title, chapterId: filter === "chapter" ? activeChapterId : null });
     if (!note) {
       setClipping(false);
-      setClipError("Couldn't create the clipping.");
+      setClipError("Couldn't create the note.");
       return;
     }
-    const problem = await api.addImages(note.id, files);
+    const problem = await api.addFiles(note.id, files);
     setClipping(false);
     if (problem) setClipError(problem);
     onSelect(note.id);
@@ -439,14 +555,14 @@ export default function NotesPanel({
             ) : (
               <div
                 onPaste={(e) => {
-                  const files = imageFilesFrom(e.clipboardData);
+                  const files = filesFrom(e.clipboardData);
                   if (files.length && !readOnly) { e.preventDefault(); void createClipping(files); }
                 }}
                 onDragOver={(e) => { if (!readOnly && e.dataTransfer.types.includes("Files")) { e.preventDefault(); setListDragging(true); } }}
                 onDragLeave={(e) => { if (e.currentTarget === e.target) setListDragging(false); }}
                 onDrop={(e) => {
                   setListDragging(false);
-                  const files = imageFilesFrom(e.dataTransfer);
+                  const files = filesFrom(e.dataTransfer);
                   if (files.length && !readOnly) { e.preventDefault(); void createClipping(files); }
                 }}
                 style={{ padding: "12px 0", minHeight: "100%", outline: listDragging ? "2px dashed var(--gold-primary)" : "none", outlineOffset: "-6px" }}>
@@ -454,6 +570,18 @@ export default function NotesPanel({
                   ref={clipFileRef}
                   type="file"
                   accept="image/*"
+                  multiple
+                  hidden
+                  onChange={(e) => {
+                    const files = Array.from(e.target.files ?? []);
+                    e.target.value = "";
+                    void createClipping(files);
+                  }}
+                />
+                <input
+                  ref={docFileRef}
+                  type="file"
+                  accept={DOCUMENT_ACCEPT}
                   multiple
                   hidden
                   onChange={(e) => {
@@ -475,16 +603,23 @@ export default function NotesPanel({
                   ))}
                 </div>
                 {!readOnly && (
-                  <button
-                    onClick={() => clipFileRef.current?.click()}
-                    disabled={clipping}
-                    title="Upload images, or paste/drop them anywhere in this panel"
-                    style={{ display: "flex", alignItems: "center", gap: "8px", margin: "0 16px 10px", width: "calc(100% - 32px)", padding: "7px 10px", fontSize: "12px", fontFamily: "var(--font-inter)", color: "var(--text-secondary)", background: "var(--bg-primary)", border: "1px dashed var(--border-color)", cursor: "pointer", textAlign: "left" }}>
-                    {clipping
-                      ? <Loader2 className="animate-spin" style={{ width: "12px", height: "12px", flexShrink: 0 }} />
-                      : <ImagePlus style={{ width: "12px", height: "12px", color: "var(--gold-primary)", flexShrink: 0 }} />}
-                    {clipping ? "Uploading clipping…" : "Add clipping (or paste/drop an image here)"}
-                  </button>
+                  clipping ? (
+                    <div style={{ display: "flex", alignItems: "center", gap: "8px", margin: "0 16px 10px", padding: "7px 10px", fontSize: "12px", fontFamily: "var(--font-inter)", color: "var(--text-secondary)", background: "var(--bg-primary)", border: "1px dashed var(--border-color)" }}>
+                      <Loader2 className="animate-spin" style={{ width: "12px", height: "12px", flexShrink: 0 }} /> Uploading…
+                    </div>
+                  ) : (
+                    <div style={{ display: "flex", gap: "6px", margin: "0 16px 10px" }}>
+                      {([
+                        [clipFileRef, ImagePlus, "Add clipping", "Upload images, or paste/drop them anywhere in this panel"],
+                        [docFileRef, FilePlus, "Add document", "Upload a PDF, Word file or other document, or drop it anywhere in this panel"],
+                      ] as const).map(([ref, Icon, text, hint]) => (
+                        <button key={text} onClick={() => ref.current?.click()} title={hint}
+                          style={{ flex: 1, minWidth: 0, display: "flex", alignItems: "center", gap: "7px", padding: "7px 10px", fontSize: "12px", fontFamily: "var(--font-inter)", color: "var(--text-secondary)", background: "var(--bg-primary)", border: "1px dashed var(--border-color)", cursor: "pointer", textAlign: "left" }}>
+                          <Icon style={{ width: "12px", height: "12px", color: "var(--gold-primary)", flexShrink: 0 }} /> {text}
+                        </button>
+                      ))}
+                    </div>
+                  )
                 )}
                 {clipError && <p style={{ margin: "-4px 16px 10px", fontSize: "11px", fontFamily: "var(--font-inter)", color: "#ef4444" }}>{clipError}</p>}
                 {!readOnly && selectionText.trim() && (
@@ -516,12 +651,12 @@ export default function NotesPanel({
                       </span>
                       <span style={{ display: "block", fontSize: "10.5px", fontFamily: "var(--font-inter)", color: "var(--text-dim)", marginTop: "2px" }}>
                         {timeAgo(n.updatedAt)}{chapterTitle(n.chapterId) ? ` · ${chapterTitle(n.chapterId)}` : ""}
-                        {n.attachments.length > 1 ? ` · ${n.attachments.length} images` : ""}
+                        {attachmentSummary(n)}
                       </span>
                     </span>
-                    {n.attachments[0] && (
+                    {firstImage(n) && (
                       // eslint-disable-next-line @next/next/no-img-element
-                      <img src={n.attachments[0].url} alt="" loading="lazy" style={{ width: "44px", height: "44px", objectFit: "cover", flexShrink: 0, border: "1px solid var(--border-color)" }} />
+                      <img src={firstImage(n)!.url} alt="" loading="lazy" style={{ width: "44px", height: "44px", objectFit: "cover", flexShrink: 0, border: "1px solid var(--border-color)" }} />
                     )}
                   </button>
                 ))}

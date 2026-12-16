@@ -45,6 +45,16 @@ export async function prepareImage(file: File): Promise<File> {
   return new File([blob], `${base}.jpg`, { type: "image/jpeg" });
 }
 
+/** Every file from a paste or drop, in order. */
+export function filesFrom(data: DataTransfer | null): File[] {
+  if (!data) return [];
+  const fromItems = Array.from(data.items ?? [])
+    .filter((item) => item.kind === "file")
+    .map((item) => item.getAsFile())
+    .filter((f): f is File => !!f);
+  return fromItems.length ? fromItems : Array.from(data.files ?? []);
+}
+
 /** Image files from a paste or drop, in order. */
 export function imageFilesFrom(data: DataTransfer | null): File[] {
   if (!data) return [];

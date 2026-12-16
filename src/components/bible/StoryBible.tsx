@@ -37,6 +37,8 @@ import { TimelineImportButton, TimelineImportPreview, type TimelineDraft } from 
 import TimelineSelectBar from "@/components/bible/TimelineSelectBar";
 import { DocumentImportButton, DocumentImportPreview, type DocDraft } from "@/components/bible/DocumentImport";
 import EntryDocumentCard, { type EntryDocumentPatch } from "@/components/bible/EntryDocumentCard";
+import NoteDocuments from "@/components/bible/NoteDocuments";
+import type { NoteAttachment } from "@/lib/notes";
 import CharacterBoard, { changedFields, characterStatus, type Character, type CharacterDraft } from "@/components/bible/CharacterBoard";
 import { normalizeAnswers, type QuestionnaireAnswers } from "@/lib/characterQuestionnaire";
 
@@ -70,6 +72,8 @@ interface BibleNote {
   id: string;
   title: string;
   content?: string | null;
+  /** Images and documents added in the editor's Notes panel. */
+  attachments?: NoteAttachment[] | null;
 }
 
 interface StoryBible {
@@ -2009,9 +2013,10 @@ const deleteTimelineEvent = async (eventId: string) => {
                   caretColor: "var(--gold-primary)",
                 }}
               />
+              <NoteDocuments attachments={activeNote.attachments} />
             </div>
           )}
-          
+
           {/* Character document review */}
           {activeTab === "characters" && characterDraft && bible && (
             <DocumentImportPreview
